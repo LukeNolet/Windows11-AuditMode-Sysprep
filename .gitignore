@@ -1,0 +1,22 @@
+# Runtime logs and diagnostic exports
+*.log
+*.evtx
+*.dmp
+*.csv
+*.etl
+*.cab
+
+# Temporary and backup artifacts
+*.tmp
+*.temp
+*.bak
+*.swp
+*~
+Thumbs.db
+Desktop.ini
+.DS_Store
+
+# Capture and build scratch directories
+/logs/
+/output/
+/dist/
