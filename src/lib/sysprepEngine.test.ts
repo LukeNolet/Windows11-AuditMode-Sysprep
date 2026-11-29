@@ -42,7 +42,7 @@ test('evaluateAppxParity flags higher user versions and unprovisioned packages w
     },
   ];
 
-  const win11Mismatches = evaluateAppxParity(packages, DEFAULT_PROVISIONED_PACKAGES, 26100);
+  const win11Mismatches = evaluateAppxParity(packages, DEFAULT_PROVISIONED_PACKAGES, 26300);
   assert.equal(win11Mismatches.length, 2);
   assert.equal(win11Mismatches[0].reason, 'version-higher');
   assert.match(win11Mismatches[0].remediationCommand, /-AllUsers/);
@@ -54,20 +54,33 @@ test('evaluateAppxParity flags higher user versions and unprovisioned packages w
   assert.doesNotMatch(win10OldMismatches[0].remediationCommand, /-AllUsers/);
 });
 
-test('evaluatePreflightGates passes clean baseline and blocks BitLocker, Entra ID, and Online states', () => {
+test('evaluatePreflightGates passes clean Win11 26H2/25H2 baseline, warns on Home, and blocks with accurate exit codes', () => {
+  assert.equal(DEFAULT_MACHINE_STATE.osVersion, '26H2');
+  assert.equal(DEFAULT_MACHINE_STATE.buildNumber, 26300);
   const cleanGates = evaluatePreflightGates(DEFAULT_MACHINE_STATE, 'pre-sysprep', []);
   assert.equal(cleanGates.every((g) => g.status === 'PASS'), true);
+
+  const win1125h2Home = {
+    ...DEFAULT_MACHINE_STATE,
+    osVersion: '25H2',
+    buildNumber: 26200,
+    editionId: 'Core' as const,
+  };
+  const homeGates = evaluatePreflightGates(win1125h2Home, 'pre-sysprep', []);
+  assert.equal(homeGates.find((g) => g.id === 'edition')?.status, 'WARN');
 
   const blockedState = {
     ...DEFAULT_MACHINE_STATE,
     azureAdJoined: true,
     bitLockerStatus: 'WaitingForActivation' as const,
     hasRoutedGateway: true,
+    servicingActive: true,
   };
   const blockedGates = evaluatePreflightGates(blockedState, 'pre-sysprep', []);
-  assert.equal(blockedGates.find((g) => g.id === 'network')?.status, 'BLOCK');
-  assert.equal(blockedGates.find((g) => g.id === 'audit-state')?.status, 'BLOCK');
-  assert.equal(blockedGates.find((g) => g.id === 'bitlocker')?.status, 'BLOCK');
+  assert.equal(blockedGates.find((g) => g.id === 'network')?.exitCode, 7);
+  assert.equal(blockedGates.find((g) => g.id === 'audit-state')?.exitCode, 4);
+  assert.equal(blockedGates.find((g) => g.id === 'bitlocker')?.exitCode, 3);
+  assert.equal(blockedGates.find((g) => g.id === 'servicing')?.exitCode, 5);
 });
 
 test('decodeSysprepLog decodes multiple official HRESULT signatures', () => {

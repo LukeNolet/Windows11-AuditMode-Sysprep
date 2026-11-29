@@ -15,7 +15,7 @@ function Get-SafeProperty {
     }
 
     $prop = $InputObject.PSObject.Properties[$PropertyName]
-    if ($null -ne $prop) {
+    if ($null -ne $prop -and $null -ne $prop.Value) {
         return $prop.Value
     }
 
@@ -23,29 +23,44 @@ function Get-SafeProperty {
 }
 
 function Get-OsVersionInfo {
-    $os = Get-CimInstance -ClassName Win32_OperatingSystem -ErrorAction Stop
     $cv = Get-ItemProperty -Path 'HKLM:\SOFTWARE\Microsoft\Windows NT\CurrentVersion' -ErrorAction SilentlyContinue
+
+    $os = $null
+    try {
+        $os = Get-CimInstance -ClassName Win32_OperatingSystem -ErrorAction Stop
+    } catch {
+        $os = $null
+    }
+
+    $caption = [string](Get-SafeProperty -InputObject $os -PropertyName 'Caption' -DefaultValue '')
+    if ([string]::IsNullOrWhiteSpace($caption)) {
+        $caption = [string](Get-SafeProperty -InputObject $cv -PropertyName 'ProductName' -DefaultValue 'Microsoft Windows')
+    }
 
     $editionId = [string](Get-SafeProperty -InputObject $cv -PropertyName 'EditionID' -DefaultValue 'Unknown')
     $displayVer = [string](Get-SafeProperty -InputObject $cv -PropertyName 'DisplayVersion' -DefaultValue '')
     $releaseId = [string](Get-SafeProperty -InputObject $cv -PropertyName 'ReleaseId' -DefaultValue '')
-    $buildStr = [string](Get-SafeProperty -InputObject $cv -PropertyName 'CurrentBuildNumber' -DefaultValue $os.BuildNumber)
+
+    $cimBuild = [string](Get-SafeProperty -InputObject $os -PropertyName 'BuildNumber' -DefaultValue ([string][System.Environment]::OSVersion.Version.Build))
+    $buildStr = [string](Get-SafeProperty -InputObject $cv -PropertyName 'CurrentBuildNumber' -DefaultValue $cimBuild)
 
     $buildInt = 0
-    [void][int]::TryParse($buildStr, [ref]$buildInt)
+    if (-not [int]::TryParse($buildStr, [ref]$buildInt)) {
+        $buildInt = [System.Environment]::OSVersion.Version.Build
+    }
 
     $featureVersion = if (-not [string]::IsNullOrWhiteSpace($displayVer)) {
         $displayVer
     } elseif (-not [string]::IsNullOrWhiteSpace($releaseId)) {
         $releaseId
     } else {
-        'Build-' + $buildStr
+        'Build-' + $buildInt
     }
 
     $arch = [string](Get-SafeProperty -InputObject $os -PropertyName 'OSArchitecture' -DefaultValue $env:PROCESSOR_ARCHITECTURE)
 
     return [PSCustomObject]@{
-        Caption        = [string]$os.Caption
+        Caption        = $caption
         EditionID      = $editionId
         FeatureVersion = $featureVersion
         BuildNumber    = $buildInt

@@ -164,8 +164,8 @@ export function App() {
 
         <div className="hidden border-t border-slate-100 px-5 py-4 text-xs text-slate-500 lg:block">
           <p className="font-medium text-slate-700">Repository Baseline</p>
-          <p className="mt-1 font-mono tabular-nums">v2.0.0 · PowerShell 5.0/5.1</p>
-          <p className="mt-1">Windows 10 &amp; 11 Modular Suite</p>
+          <p className="mt-1 font-mono tabular-nums">v3.0.0 · Dual Standalone</p>
+          <p className="mt-1">Main 25H2+ &amp; Compat &lt;= 24H2</p>
         </div>
       </aside>
 

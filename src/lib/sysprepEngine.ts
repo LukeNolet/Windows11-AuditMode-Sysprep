@@ -96,8 +96,8 @@ export const DEFAULT_MACHINE_STATE: MachineState = {
   isAdmin: true,
   isLocalSystem: false,
   osFamily: 'Windows 11',
-  osVersion: '24H2',
-  buildNumber: 26100,
+  osVersion: '26H2',
+  buildNumber: 26300,
   editionId: 'Enterprise',
   partOfDomain: false,
   azureAdJoined: false,
@@ -304,10 +304,10 @@ export function evaluatePreflightGates(
       id: 'edition',
       step: 3,
       name: 'OS Edition & Build Eligibility',
-      status: 'BLOCK',
-      exitCode: 3,
-      summary: `${state.osFamily} Home/Core (${state.osVersion}, Build ${state.buildNumber}) does not support Windows Autopilot or Store AutoDownload GPO.`,
-      remediation: 'Upgrade to Pro, Enterprise, or Education before capturing a commercial reference image.',
+      status: 'WARN',
+      exitCode: 0,
+      summary: `${state.osFamily} Home/Core (${state.osVersion}, Build ${state.buildNumber}) requires operator [Y/N] confirmation (exits 3 if declined): Windows Autopilot and Store AutoDownload GPO are unsupported.`,
+      remediation: 'Confirm [Y] only for non-Autopilot offline Home imaging, or upgrade to Pro/Enterprise/Education.',
     });
   } else if (state.upgradedOs && state.buildNumber < 14393) {
     results.push({
@@ -352,7 +352,7 @@ export function evaluatePreflightGates(
       step: 4,
       name: 'Audit Mode, Workgroup & Profiles',
       status: 'BLOCK',
-      exitCode: 2,
+      exitCode: 4,
       summary: `Device is joined to ${joinType}. Generalizing a joined device clones machine identity/certificates.`,
       remediation: 'Keep the reference machine in a local Workgroup; join AD/Entra ID after OOBE via Autopilot.',
     });
@@ -362,7 +362,7 @@ export function evaluatePreflightGates(
       step: 4,
       name: 'Audit Mode, Workgroup & Profiles',
       status: 'BLOCK',
-      exitCode: 2,
+      exitCode: 4,
       summary: `Prior incomplete Sysprep detected (CleanupState=${state.cleanupState}, expected 2).`,
       remediation: 'Restore a clean VM snapshot or re-image from ISO; never re-run Sysprep on a broken state.',
     });
@@ -375,7 +375,7 @@ export function evaluatePreflightGates(
       step: 4,
       name: 'Audit Mode, Workgroup & Profiles',
       status: 'BLOCK',
-      exitCode: 2,
+      exitCode: 4,
       summary: `System is not in Audit Mode (AuditBoot=${state.auditBoot}, ImageState=${state.imageState}).`,
       remediation: 'Enter Audit Mode from OOBE (Ctrl+Shift+F3) or redeploy a clean base image.',
     });
@@ -429,7 +429,7 @@ export function evaluatePreflightGates(
       step: 6,
       name: 'Servicing, Reboots & Disk Space',
       status: 'BLOCK',
-      exitCode: 4,
+      exitCode: 5,
       summary: `Insufficient free space on system volume (${state.freeSpaceGb.toFixed(1)} GB; minimum 5.0 GB required).`,
       remediation: 'Free at least 5 GB on the OS partition before servicing or generalizing.',
     });
@@ -442,7 +442,7 @@ export function evaluatePreflightGates(
       step: 6,
       name: 'Servicing, Reboots & Disk Space',
       status: mode === 'pre-sysprep' ? 'BLOCK' : 'WARN',
-      exitCode: mode === 'pre-sysprep' ? 4 : 0,
+      exitCode: mode === 'pre-sysprep' ? 5 : 0,
       summary: `${issue} (${state.freeSpaceGb.toFixed(1)} GB free).`,
       remediation: 'Allow servicing to finish and reboot in Audit Mode offline before running Sysprep.',
     });

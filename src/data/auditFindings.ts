@@ -109,6 +109,105 @@ export const OFFICIAL_AUDIT_FINDINGS: AuditFinding[] = [
     learnReference: 'Sysprep Command-Line Options & Log Files',
     learnUrl: 'https://learn.microsoft.com/en-us/windows-hardware/manufacture/desktop/sysprep-command-line-options',
   },
+  {
+    id: 'F-10',
+    severity: 'Critical',
+    title: 'PowerShell 5.0/5.1 Fatal ParserError from param(...) After Set-StrictMode',
+    scope: 'Invoke-AuditSysprepChecks.ps1 & Decode-SysprepErrors.ps1',
+    summary:
+      'Placing Set-StrictMode -Version 2.0 before a top-level script param(...) block violates PowerShell grammar and fails before execution begins.',
+    fix: 'Move top-level param(...) blocks to line 1 before Set-StrictMode -Version 2.0 per Microsoft Learn about_Scripts.',
+    learnReference: 'PowerShell about_Scripts (param Statement)',
+    learnUrl: 'https://learn.microsoft.com/en-us/powershell/module/microsoft.powershell.core/about/about_scripts',
+  },
+  {
+    id: 'F-11',
+    severity: 'Critical',
+    title: '64-Bit PowerShell Cannot Access %WINDIR%\\Sysnative & Missing UnattendGC Log Fallback',
+    scope: 'Decode-SysprepErrors.ps1 & Run-Sysprep.cmd (Phase 4)',
+    summary:
+      'When launched from a 32-bit host, %SYSPREP_DIR% points to %WINDIR%\\Sysnative\\Sysprep, which 64-bit powershell.exe cannot resolve per Microsoft File System Redirector rules.',
+    fix: 'Pass %WINDIR%\\System32\\Sysprep to 64-bit powershell.exe, normalize \\Sysnative\\ -> \\System32\\ inside Decode-SysprepErrors.ps1, and also inspect %WINDIR%\\Panther\\UnattendGC\\setuperr.log.',
+    learnReference: 'Windows File System Redirector (Sysnative)',
+    learnUrl: 'https://learn.microsoft.com/en-us/windows/win32/winprog64/file-system-redirector',
+  },
+  {
+    id: 'F-12',
+    severity: 'Critical',
+    title: 'Null-Value Coercion False-Pass & StrictMode Scalar .Count Exceptions',
+    scope: 'Common-Helpers.ps1, Check-FirmwareAndSecurity.ps1, Check-BitLocker.ps1',
+    summary:
+      'Get-SafeProperty returned $null when a property existed with a null value (coercing [int]$null to 0 / FullyDecrypted in Check-BitLocker.ps1), and single-element SpecVersion or SetupMode bytes threw under StrictMode 2.0.',
+    fix: 'Return -DefaultValue when $prop.Value is $null, wrap SpecVersion splits and SetupMode bytes in @(...), and filter Win32_EncryptableVolume by official VolumeType (0/1).',
+    learnReference: 'Win32_EncryptableVolume & Set-StrictMode',
+    learnUrl: 'https://learn.microsoft.com/en-us/windows/win32/secprov/win32-encryptablevolume',
+  },
+  {
+    id: 'F-13',
+    severity: 'Compatibility',
+    title: 'Windows 11 25H2 (Build 26200) & 26H2 (Build 26300) Readiness & Servicing Parity',
+    scope: 'Both .cmd scripts, modular checks, README.md & Simulator',
+    summary:
+      'Windows 11 25H2 (26200) and 26H2 (26300) share the 24H2 servicing branch where LOCAL SYSTEM breaks XAML/AppX registration and residual BitLocker metadata can trigger 0x80310039.',
+    fix: 'Add Windows 11 25H2 (26200) and 26H2 (26300) support across entrypoints, documentation, remediation guidance, and simulator presets.',
+    learnReference: 'Windows 11 Release Information (21H2-26H2)',
+    learnUrl: 'https://learn.microsoft.com/en-us/windows/release-health/windows11-release-information',
+  },
+  {
+    id: 'F-14',
+    severity: 'Hardening',
+    title: 'IPv4-Only Get-NetRoute Handling & 8.3 Short-Path %TEMP% Guard',
+    scope: 'Check-OfflineNetwork.ps1 & Run-Sysprep.cmd (Phase 3)',
+    summary:
+      'Passing both 0.0.0.0/0 and ::/0 to Get-NetRoute -DestinationPrefix -ErrorAction Stop throws on IPv4-only hosts, and an 8.3 short %TEMP% path can bypass string comparison against a long SCRIPT_DIR.',
+    fix: 'Filter 0.0.0.0/0 and ::/0 via Where-Object in Check-OfflineNetwork.ps1 and resolve %TEMP% to its long path (%%~fI) before purging %TEMP% in Run-Sysprep.cmd.',
+    learnReference: 'Get-NetRoute PowerShell Reference',
+    learnUrl: 'https://learn.microsoft.com/en-us/powershell/module/nettcpip/get-netroute',
+  },
+  {
+    id: 'F-15',
+    severity: 'Critical',
+    title: 'Synchronous Sysprep Launch & Zero-Exit Fatal Error Dialog Detection',
+    scope: 'Both Standalone Run-Sysprep.cmd Tracks (Phase 4)',
+    summary:
+      'sysprep.exe is a GUI subsystem binary that can show a fatal error dialog and exit 0 without shutting down after the operator clicks OK, bypassing an errorlevel-only check.',
+    fix: 'Launch with start "" /wait and trigger the embedded HRESULT decoder whenever exit code != 0 OR a newly created non-empty Panther\\setuperr.log exists (returning exit 9 if SP_EXIT was 0).',
+    learnReference: 'Sysprep Command-Line Options & Log Files',
+    learnUrl: 'https://learn.microsoft.com/en-us/windows-hardware/manufacture/desktop/sysprep-command-line-options',
+  },
+  {
+    id: 'F-16',
+    severity: 'Critical',
+    title: 'BitLocker Empty-Array False-Pass Across Tier 1 & Tier 2 Checks',
+    scope: 'Both Standalone Tracks & Check-BitLocker.ps1',
+    summary:
+      'If Get-BitLockerVolume or Win32_EncryptableVolume returns an empty collection on restricted or Home editions, setting tierDone=true would falsely print PASS instead of falling through.',
+    fix: 'Require at least one fixed volume ($vols.Count -gt 0 / $encVols.Count -gt 0) before accepting Tier 1 or Tier 2; otherwise fall through to the next compatibility tier.',
+    learnReference: 'Get-BitLockerVolume & Win32_EncryptableVolume',
+    learnUrl: 'https://learn.microsoft.com/en-us/powershell/module/bitlocker/get-bitlockervolume',
+  },
+  {
+    id: 'F-17',
+    severity: 'Compatibility',
+    title: 'AppX Installed(pending removal) State & Pre-Sysprep GeneralizationState Gate',
+    scope: 'Both Standalone Tracks, Check-AppxParity.ps1 & Check-AuditIdentity.ps1',
+    summary:
+      'Packages in Installed(pending removal) state still trigger 0x80073cf2 during AppxSysprep validation, and GeneralizationState != 7 indicates an incomplete prior generalization.',
+    fix: 'Match ^Installed / [Installed in PackageUserInformation and block GeneralizationState != 7 in PreSysprep mode (warning in AuditStart).',
+    learnReference: 'KB2769827 & Windows Setup States',
+    learnUrl: 'https://learn.microsoft.com/en-us/windows-hardware/manufacture/desktop/windows-setup-states',
+  },
+  {
+    id: 'F-18',
+    severity: 'Hardening',
+    title: 'Standalone Payload Isolation & Blank PendingFileRenameOperations Filtering',
+    scope: 'All 4 Standalone .cmd Scripts & Check-ServicingAndDisk.ps1',
+    summary:
+      'Long cmd.exe -Command blocks risk the 8,191-character command-line limit and delayed-expansion mangling; REG_MULTI_SZ PendingFileRenameOperations can contain blank strings that cause false warnings.',
+    fix: 'Embed plain-text PowerShell payloads after exit /b loaded in memory via .IndexOf()/.Substring() + [scriptblock]::Create(...) and filter whitespace-only PFRO entries.',
+    learnReference: 'Cmd.exe Command-Line Limitation & about_Script_Blocks',
+    learnUrl: 'https://learn.microsoft.com/en-us/troubleshoot/windows-client/shell-experience/command-line-string-limitation',
+  },
 ];
 
 export const SAMPLE_SETUPERR_LOGS: Array<{ label: string; content: string }> = [

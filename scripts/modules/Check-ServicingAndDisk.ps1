@@ -10,8 +10,15 @@ function Test-ServicingAndDiskGate {
     )
 
     $driveName = $OsInfo.SystemDrive.TrimEnd(':')
-    $drv = Get-PSDrive -Name $driveName -ErrorAction Stop
-    $freeGB = [math]::Round($drv.Free / 1GB, 2)
+    $freeBytes = $null
+    try {
+        $drv = Get-PSDrive -Name $driveName -ErrorAction Stop
+        $freeBytes = $drv.Free
+    } catch {
+        $di = New-Object System.IO.DriveInfo($OsInfo.SystemDrive)
+        $freeBytes = $di.AvailableFreeSpace
+    }
+    $freeGB = [math]::Round($freeBytes / 1GB, 2)
 
     if ($freeGB -lt 5) {
         Write-GateStatus -Level 'BLOCKED' -Message ('Low free space on ' + $OsInfo.SystemDrive + ' (' + $freeGB + ' GB free; minimum 5 GB required).')
@@ -48,7 +55,8 @@ function Test-ServicingAndDiskGate {
 
     $smProp = Get-ItemProperty -Path 'HKLM:\SYSTEM\CurrentControlSet\Control\Session Manager' -ErrorAction SilentlyContinue
     $pfro = Get-SafeProperty -InputObject $smProp -PropertyName 'PendingFileRenameOperations' -DefaultValue $null
-    if ($null -ne $pfro -and @($pfro).Count -gt 0) {
+    $pfroItems = if ($null -ne $pfro) { @($pfro | Where-Object { -not [string]::IsNullOrWhiteSpace([string]$_) }) } else { @() }
+    if ($pfroItems.Count -gt 0) {
         if ($Mode -eq 'PreSysprep') {
             Write-GateStatus -Level 'WARN' -Message 'PendingFileRenameOperations entries exist (common after driver/MSI installs).'
             Write-Host '       RECOMMENDED: Reboot once in Audit Mode offline before Sysprep so staged files commit cleanly.' -ForegroundColor Gray

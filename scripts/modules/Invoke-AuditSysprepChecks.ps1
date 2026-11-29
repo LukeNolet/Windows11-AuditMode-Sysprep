@@ -1,10 +1,10 @@
-Set-StrictMode -Version 2.0
-
 param(
     [Parameter(Mandatory = $true)]
     [ValidateSet('AuditStart', 'PreSysprep')]
     [string]$Mode
 )
+
+Set-StrictMode -Version 2.0
 
 $moduleRoot = Split-Path -Parent $MyInvocation.MyCommand.Path
 

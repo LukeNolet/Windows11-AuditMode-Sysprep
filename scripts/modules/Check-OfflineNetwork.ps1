@@ -43,8 +43,11 @@ function Test-OfflineNetworkGate {
     $checkedRoutes = $false
     try {
         $routes = @(
-            Get-NetRoute -DestinationPrefix '0.0.0.0/0', '::/0' -ErrorAction Stop |
-                Where-Object { $_.NextHop -ne '0.0.0.0' -and $_.NextHop -ne '::' }
+            Get-NetRoute -ErrorAction Stop |
+                Where-Object {
+                    ($_.DestinationPrefix -eq '0.0.0.0/0' -or $_.DestinationPrefix -eq '::/0') -and
+                    $_.NextHop -ne '0.0.0.0' -and $_.NextHop -ne '::'
+                }
         )
         $checkedRoutes = $true
 
@@ -76,15 +79,48 @@ function Test-OfflineNetworkGate {
         $checkedRoutes = $false
     }
 
-    # 3. CIM fallback if NetTCPIP cmdlets are unavailable
+    # 3. Tier 2 CIM fallback if NetTCPIP cmdlets are unavailable
+    $checkedCim = $false
     if (-not $checkedRoutes) {
-        $cimConfigs = @(
-            Get-CimInstance -ClassName Win32_NetworkAdapterConfiguration -Filter 'IPEnabled = True' -ErrorAction SilentlyContinue |
-                Where-Object { $null -ne $_.DefaultIPGateway -and @($_.DefaultIPGateway).Count -gt 0 }
-        )
-        foreach ($cfg in $cimConfigs) {
-            $gw = (@($cfg.DefaultIPGateway) -join ', ')
-            $activeBlockers.Add('Default IP Gateway (' + $gw + ') via ' + $cfg.Description)
+        try {
+            $cimConfigs = @(
+                Get-CimInstance -ClassName Win32_NetworkAdapterConfiguration -Filter 'IPEnabled = True' -ErrorAction Stop |
+                    Where-Object { $null -ne $_.DefaultIPGateway -and @($_.DefaultIPGateway).Count -gt 0 }
+            )
+            $checkedCim = $true
+            foreach ($cfg in $cimConfigs) {
+                $gw = (@($cfg.DefaultIPGateway) -join ', ')
+                $activeBlockers.Add('Default IP Gateway (' + $gw + ') via ' + $cfg.Description)
+            }
+        } catch {
+            $checkedCim = $false
+        }
+    }
+
+    # 4. Tier 3 .NET NetworkInterface fallback if both NetTCPIP and CIM are unavailable
+    if (-not $checkedRoutes -and -not $checkedCim) {
+        try {
+            $netIfs = @([System.Net.NetworkInformation.NetworkInterface]::GetAllNetworkInterfaces())
+            foreach ($ni in $netIfs) {
+                if ($ni.OperationalStatus -ne [System.Net.NetworkInformation.OperationalStatus]::Up) {
+                    continue
+                }
+                if ($ni.NetworkInterfaceType -eq [System.Net.NetworkInformation.NetworkInterfaceType]::Loopback -or
+                    $ni.NetworkInterfaceType -eq [System.Net.NetworkInformation.NetworkInterfaceType]::Tunnel) {
+                    continue
+                }
+                $ipProps = $ni.GetIPProperties()
+                $gws = @($ipProps.GatewayAddresses | ForEach-Object { $_.Address.ToString() } | Where-Object { $_ -ne '0.0.0.0' -and $_ -ne '::' })
+                if ($gws.Count -gt 0) {
+                    if (($ni.Name -match $localSwitchPattern -or $ni.Description -match $localSwitchPattern) -and
+                        (@($gws | Where-Object { $_ -notmatch '^(127\.|169\.254\.|fe80:)' }).Count -eq 0)) {
+                        continue
+                    }
+                    $activeBlockers.Add('Active Gateway (' + ($gws -join ', ') + ') via ' + $ni.Name + ' (' + $ni.Description + ')')
+                }
+            }
+        } catch {
+            Write-GateStatus -Level 'WARN' -Message 'Unable to query network adapters via NetTCPIP, CIM, or .NET; verify physical disconnect manually.'
         }
     }
 

@@ -1,23 +1,32 @@
-Set-StrictMode -Version 2.0
-
 param(
-    [Parameter(Mandatory = $true)]
-    [string]$SysprepDir
+    [Parameter(Mandatory = $false)]
+    [string]$SysprepDir = ''
 )
 
-$primaryLog = Join-Path $SysprepDir 'Panther\setuperr.log'
-$fallbackLog = Join-Path $env:WINDIR 'Panther\setuperr.log'
+Set-StrictMode -Version 2.0
 
-$errLog = if (Test-Path $primaryLog) {
-    $primaryLog
-} elseif (Test-Path $fallbackLog) {
-    $fallbackLog
-} else {
-    $null
+# 64-bit powershell.exe cannot resolve %WINDIR%\Sysnative (Microsoft Learn: File System Redirector).
+$normalizedSysprepDir = $SysprepDir -replace '\\Sysnative(\\|$)', '\System32$1'
+if ([string]::IsNullOrWhiteSpace($normalizedSysprepDir) -or -not (Test-Path $normalizedSysprepDir)) {
+    $normalizedSysprepDir = Join-Path $env:WINDIR 'System32\Sysprep'
+}
+
+$candidateLogs = @(
+    (Join-Path $normalizedSysprepDir 'Panther\setuperr.log'),
+    (Join-Path $env:WINDIR 'Panther\setuperr.log'),
+    (Join-Path $env:WINDIR 'Panther\UnattendGC\setuperr.log')
+)
+
+$errLog = $null
+foreach ($candidate in $candidateLogs) {
+    if (Test-Path $candidate) {
+        $errLog = $candidate
+        break
+    }
 }
 
 if ($null -eq $errLog) {
-    Write-Host ('  setuperr.log was not found in ' + $primaryLog + ' or ' + $fallbackLog + '.') -ForegroundColor Yellow
+    Write-Host ('  setuperr.log was not found in ' + ($candidateLogs -join ', ') + '.') -ForegroundColor Yellow
     exit 0
 }
 
@@ -78,7 +87,7 @@ if ($raw -match '0x80070002|Validate_Upgrade') {
 }
 
 if (-not $matchedAny) {
-    Write-Host ('  Review the setuperr.log lines above and ' + (Join-Path $SysprepDir 'Panther\setupact.log') + '.') -ForegroundColor Yellow
+    Write-Host ('  Review the setuperr.log lines above and ' + (Join-Path $normalizedSysprepDir 'Panther\setupact.log') + '.') -ForegroundColor Yellow
 }
 
 exit 0

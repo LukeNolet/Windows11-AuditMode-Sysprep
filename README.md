@@ -1,13 +1,17 @@
-# Windows 10 & Windows 11 Audit Mode & Sysprep Generalization
+# Windows 10 | Windows 11 — Audit Mode & Sysprep Generalization
 
-![OS](https://img.shields.io/badge/OS-Windows%2010%201507--22H2%20%7C%20Windows%2011%2021H2--25H2-0078D4?logo=windows)
+![Windows 11 25H2+](https://img.shields.io/badge/Main%20Standalone-Windows%2011%2025H2%2B%20(26200%2B)-0067B8?logo=windows)
+![Compat 24H2 & Older](https://img.shields.io/badge/Compat%20Standalone-Win%2010%201507--22H2%20%7C%20Win%2011%2021H2--24H2-0078D4?logo=windows)
 ![PowerShell](https://img.shields.io/badge/PowerShell-5.0%20%2F%205.1%20StrictMode%202.0-5391FE?logo=powershell)
 ![Encoding](https://img.shields.io/badge/Encoding-ASCII%20CRLF-2EA44F)
-![Release](https://img.shields.io/badge/Release-v2.0.0-blue)
+![Release](https://img.shields.io/badge/Release-v3.0.0-blue)
 
-A modular Windows Command Script (`.cmd`) and Windows PowerShell 5.0 / 5.1 (`Set-StrictMode -Version 2.0`) deployment toolset designed to automate offline Audit Mode entry policy locking and System Preparation Tool (`sysprep.exe`) golden-image generalization across **all versions of Windows 10 (1507–22H2, Enterprise LTSC 2015/2016/2019/2021)** and **Windows 11 (21H2–25H2, Enterprise LTSC 2024)** on x64, x86, and ARM64 architectures.
+A dual-track **standalone** Windows Command Script (`.cmd`) toolset with an embedded Windows PowerShell 5.0 / 5.1 (`Set-StrictMode -Version 2.0`) engine and multi-tier compatibility fallback layers:
 
-It prevents Microsoft Store AppX provisioning mismatches (`0x80073cf2`), BitLocker and Automatic Device Encryption Sysprep blocks (`0x80310039`), Microsoft Entra ID / Active Directory identity cloning, and endpoint management agent Universally Unique Identifier (UUID) cloning.
+* **Main Standalone Track (`scripts/`):** Targets **Windows 11 25H2 (`26200`), 26H2 (`26300`), and newer** (`x64` / `ARM64`). Self-contained single-file `.cmd` scripts—copy directly to Universal Serial Bus (USB) with zero external file dependencies. Automatically blocks Build `< 26200` and points operators to the Compatibility Track.
+* **Compatibility Standalone Track (`scripts/compatibility/`):** Targets **Windows 11 24H2 (`26100`) and older**, including **Windows 11 `21H2`–`24H2` / Enterprise Long-Term Servicing Channel (LTSC) `2024`** and **all versions of Windows 10 (`1507`–`22H2`, Enterprise LTSB `2015`/`2016`, LTSC `2019`/`2021`)** (`x64` / `x86` / `ARM64`). Self-contained single-file `.cmd` scripts with legacy fallbacks (`ReleaseId`, pre-1809 AppX syntax, pre-1607 upgrade block, Legacy BIOS & TPM `1.2` handling).
+
+Both tracks prevent Microsoft Store AppX provisioning mismatches (`0x80073cf2`), BitLocker and Automatic Device Encryption Sysprep blocks (`0x80310039`), Microsoft Entra ID / Active Directory identity cloning, and endpoint management agent Universally Unique Identifier (UUID) cloning.
 
 ---
 
@@ -19,52 +23,81 @@ It prevents Microsoft Store AppX provisioning mismatches (`0x80073cf2`), BitLock
   * **Correlated Offline Network Verification:** Cross-references physical adapters (`Get-NetAdapter -Physical`), active default routes (`Get-NetRoute` for `0.0.0.0/0` and `::/0`) by `InterfaceIndex`, and `Win32_NetworkAdapterConfiguration` fallback—ignoring local-only Hyper-V/Windows Subsystem for Linux (WSL)/loopback switches while catching active physical or Virtual Machine (VM) guest network links.
   * **All Windows 10 & 11 Versions, Editions & Upgrade Rules:** Reads `DisplayVersion` with StrictMode-safe fallback to `ReleaseId` (for Windows 10 `1507–2004`) and `CurrentBuildNumber`; detects `HKLM\SYSTEM\Setup\Upgrade` (blocking builds `< 14393` per Microsoft Learn, warning on `>= 14393`); warns with an explicit `[Y/N]` gate on Home/Core editions where Windows Autopilot and `AutoDownload` Group Policy are unsupported.
   * **Interactive Context, Active Directory, Microsoft Entra ID & Audit State:** Blocks `NT AUTHORITY\SYSTEM`, Active Directory domain-joined devices (`Win32_ComputerSystem.PartOfDomain`), Microsoft Entra ID-joined devices (`dsregcmd /status` `AzureAdJoined : YES`), `IMAGE_STATE_COMPLETE`, and broken `SysprepStatus\CleanupState != 2`; inspects `GeneralizationState` and warns on stray profile folders in `%SystemDrive%\Users`.
-  * **3-Tier Locale-Independent BitLocker / Device Encryption Gate (`0x80310039`):** Enforces `FullyDecrypted` (`0.0%`, Protection Off) across all fixed volumes (`OperatingSystem` and `FixedData`) via `Get-BitLockerVolume`, falling back to locale-independent Common Information Model (CIM) `Win32_EncryptableVolume` (`GetConversionStatus` / `GetProtectionStatus` scoped to fixed disks `DriveType = 3`), and finally `manage-bde -status <FixedDrive>:` with exit-code validation (never scanning removable Universal Serial Bus (USB) drives).
+  * **3-Tier Locale-Independent BitLocker / Device Encryption Gate (`0x80310039`):** Enforces `FullyDecrypted` (`0.0%`, Protection Off) across all fixed volumes (`OperatingSystem` and `FixedData`) via `Get-BitLockerVolume`, falling back to locale-independent Common Information Model (CIM) `Win32_EncryptableVolume` (`GetConversionStatus` / `GetProtectionStatus` filtered by `VolumeType` `0`/`1`, with `DriveType = 3` fallback), and finally `manage-bde -status <FixedDrive>:` with exit-code validation (never scanning removable Universal Serial Bus (USB) drives).
   * **Build-Aware AppX Provisioning Parity Gate (`0x80073cf2` / KB2769827):** Compares removable, non-framework `Store`, `Developer`, and `Enterprise` packages in `Get-AppxPackage -AllUsers` against `Get-AppxProvisionedPackage -Online` (safely handling empty Long-Term Servicing Channel (LTSC) baselines) and outputs build-accurate remediation (`Remove-AppxPackage -AllUsers` on Build `>= 17763`, per-user `Remove-AppxPackage` on Windows 10 `1507–1803`).
   * **Unified Extensible Firmware Interface (UEFI) Secure Boot 2023, Trusted Platform Module (TPM) `SpecVersion` & Endpoint Security Check:** Verifies `Confirm-SecureBootUEFI`, `SetupMode`, `2011`/`2023` UEFI `db` certificates, `UEFICA2023Status` servicing registry state, real TPM specification version (`2.0` vs `1.2` via `Win32_Tpm.SpecVersion`), and `root\SecurityCenter2\AntivirusProduct` (excluding both `Windows Defender` and `Microsoft Defender Antivirus`).
-* **Automated Cleanup & `setuperr.log` HRESULT Decoder:** After automated + operator network-isolation confirmation, `Run-Sysprep.cmd` removes temporary Store/CloudContent overrides, stops update services (`wuauserv`, `bits`, `InstallService`, `UsoSvc`, `WaaSMedicSvc`), purges `SoftwareDistribution\Download`, `%TEMP%` (guarded against self-deletion), `%WINDIR%\Temp`, and old `Panther` logs, runs `sysprep.exe /generalize /oobe /shutdown` from `%WINDIR%\System32\Sysprep`, and decodes `0x80073cf2`, `0x80310039`, `0x80070005`, `0x80070020`, `0xC004D307` (1,001 generalize limit), and `0x80070002` on failure.
+* **Automated Cleanup & `setuperr.log` HRESULT Decoder:** After automated + operator network-isolation confirmation, `Run-Sysprep.cmd` removes temporary Store/CloudContent overrides, stops update services (`wuauserv`, `bits`, `InstallService`, `UsoSvc`, `WaaSMedicSvc`), purges `SoftwareDistribution\Download`, `%TEMP%` (guarded against self-deletion across both long and 8.3 short paths), `%WINDIR%\Temp`, and old `Panther` logs, runs `sysprep.exe /generalize /oobe /shutdown` from `%WINDIR%\System32\Sysprep`, and decodes `0x80073cf2`, `0x80310039`, `0x80070005`, `0x80070020`, `0xC004D307` (1,001 generalize limit), and `0x80070002` across `%WINDIR%\System32\Sysprep\Panther`, `%WINDIR%\Panther`, and `%WINDIR%\Panther\UnattendGC`.
 
 ---
 
 ## Repository Structure
 
-Copy the entire `scripts/` directory (including `scripts/modules/`) to a removable USB drive when building reference images.
+Each `.cmd` track is **100% standalone**—its PowerShell 5.0/5.1 payload is embedded in plain text after `exit /b` and invoked in memory via `[scriptblock]::Create(...)` (zero temp files, immune to the 8,191-character `cmd.exe` line limit). Copy the two Main Standalone `.cmd` files for **Windows 11 `25H2`+**, or the two Compatibility Standalone `.cmd` files for **Windows 11 `24H2` and older / Windows 10**.
 
 ```text
 scripts/
-├── RUN-IMMEDIATELY-NO-INTERNET-AUDIT-MODE-START.cmd   # Stage 0 UAC + Store lock + AuditStart orchestrator
-├── Run-Sysprep.cmd                                    # Stage 0 UAC + PreSysprep orchestrator + cleanup + sysprep.exe
-└── modules/
-    ├── Invoke-AuditSysprepChecks.ps1                  # Shared 1:1 parity gate orchestrator
-    ├── Common-Helpers.ps1                             # StrictMode 2.0 property accessors & Win10/11 OS version info
-    ├── Check-OfflineNetwork.ps1                       # Correlated NIC + default route offline verification
-    ├── Check-OsAndEdition.ps1                         # Windows 10/11 build, EditionID, Home prompt & upgrade rules
-    ├── Check-AuditIdentity.ps1                        # Interactive Admin, AD, Entra ID, AuditBoot, CleanupState, Users
-    ├── Check-BitLocker.ps1                            # 3-tier locale-independent fixed-volume decryption gate
-    ├── Check-ServicingAndDisk.ps1                     # Disk space (>= 5 GB), TiWorker/TrustedInstaller, CBS/WU reboots
-    ├── Check-AppxParity.ps1                           # KB2769827 AppX parity & build-aware remediation generator
-    ├── Check-FirmwareAndSecurity.ps1                  # Secure Boot 2011/2023, Win32_Tpm SpecVersion, SecurityCenter2 AV
-    └── Decode-SysprepErrors.ps1                       # Panther setuperr.log tail + HRESULT root-cause decoder
+├── RUN-IMMEDIATELY-NO-INTERNET-AUDIT-MODE-START.cmd                      # Main Standalone (Win 11 25H2+ / Build >= 26200)
+├── Run-Sysprep.cmd                                                       # Main Standalone (Win 11 25H2+ / Build >= 26200)
+├── compatibility/
+│   ├── RUN-IMMEDIATELY-NO-INTERNET-AUDIT-MODE-START-24H2-AND-OLDER.cmd   # Compat Standalone (Win 10 & Win 11 <= 24H2 / 10240-26100)
+│   └── Run-Sysprep-24H2-And-Older.cmd                                    # Compat Standalone (Win 10 & Win 11 <= 24H2 / 10240-26100)
+└── modules/                                                              # Synced Modular PowerShell Reference Library
+    ├── Invoke-AuditSysprepChecks.ps1
+    ├── Common-Helpers.ps1
+    ├── Check-OfflineNetwork.ps1
+    ├── Check-OsAndEdition.ps1
+    ├── Check-AuditIdentity.ps1
+    ├── Check-BitLocker.ps1
+    ├── Check-ServicingAndDisk.ps1
+    ├── Check-AppxParity.ps1
+    ├── Check-FirmwareAndSecurity.ps1
+    └── Decode-SysprepErrors.ps1
 ```
 
 ---
 
-## Supported Operating Systems
+## Supported Operating Systems (Windows 10 | Windows 11)
 
-| Platform | Versions / Channels | Architectures | Key Compatibility Notes |
+All commercial editions (**Pro**, **Pro for Workstations**, **Enterprise**, **Education**, **Enterprise LTSC / IoT Enterprise LTSC**) are fully supported for Audit Mode, Sysprep, and Windows Autopilot. **Home / Core** editions are supported for non-Autopilot offline Sysprep via an explicit `[WARN]` + `[Y/N]` operator confirmation gate.
+
+| OS Family | Supported Versions | OS Build Numbers | Channels / Editions | Architectures | Version-Specific Compatibility Behavior |
+| :--- | :--- | :--- | :--- | :--- | :--- |
+| **Windows 10 (Early)** | `1507`, `1511` | `10240`, `10586` | General Availability Channel (GAC), Enterprise Long-Term Servicing Branch (LTSB) `2015` | `x64`, `x86` | Reads `ReleaseId` (no `DisplayVersion`); blocks in-place upgraded images (`< 14393`); uses per-user `Remove-AppxPackage`; uses `CloudDomainJoin` registry fallback when `dsregcmd.exe` is absent. |
+| **Windows 10 (Mid)** | `1607`, `1703`, `1709`, `1803` | `14393`, `15063`, `16299`, `17134` | GAC, Enterprise LTSB `2016` | `x64`, `x86`, `ARM64` (`1709`+) | Reads `ReleaseId`; warns on upgraded OS (`>= 14393`); adapts KB2769827 command syntax (no `-AllUsers` flag before `1809`); distinguishes TPM `1.2` vs `2.0`. |
+| **Windows 10 (Modern)** | `1809`, `1903`, `1909`, `2004`, `20H2`, `21H1`, `21H2`, `22H2` | `17763`, `18362`, `18363`, `19041`, `19042`, `19043`, `19044`, `19045` | GAC, Enterprise LTSC `2019` (`17763`), LTSC `2021` (`19044`) | `x64`, `x86`, `ARM64` | Reads `DisplayVersion` (`20H2`+) or `ReleaseId` (`1809`–`2004`); enables `Remove-AppxPackage -AllUsers`; safely handles empty LTSC provisioned AppX baselines. |
+| **Windows 11 (21H2–24H2)** | `21H2`, `22H2`, `23H2`, `24H2` | `22000`, `22621`, `22631`, `26100` | GAC, Enterprise LTSC `2024` (`26100`) | `x64`, `ARM64` | Enforces `FullyDecrypted` against Automatic Device Encryption (`0x80310039`), blocks `LOCAL SYSTEM` execution, checks UEFI `Windows UEFI CA 2023` & TPM `2.0`. |
+| **Windows 11 (25H2 & 26H2)** | `25H2`, `26H2` | `26200`, `26300` | GAC | `x64`, `ARM64` | Shares the `24H2` servicing branch via enablement packages; guards against hardware-accelerated BitLocker / residual encryption metadata (`0x80310039`), blocks `LOCAL SYSTEM` (prevents XAML/AppX `explorer.exe` registration failures), and verifies UEFI `Windows UEFI CA 2023` & TPM `2.0`. |
+
+---
+
+## Compatibility Layers & Fallback Architecture
+
+Every pre-flight check uses official Microsoft-supported multi-tier compatibility layers so scripts operate deterministically across older Windows 10 builds (`1507`–`2004`), stripped Enterprise LTSC/LTSB images, Home/Core editions, Legacy Basic Input/Output System (BIOS) hosts, and Windows 11 `21H2`–`26H2` without throwing StrictMode exceptions or silent false passes.
+
+| Subsystem / Module | Primary Layer (Tier 1) | Fallback Layer 1 (Tier 2) | Fallback Layer 2 (Tier 3) |
 | :--- | :--- | :--- | :--- |
-| **Windows 10** | `1507`, `1511`, `1607`, `1703`, `1709`, `1803`, `1809`, `1903`, `1909`, `2004`, `20H2`, `21H1`, `21H2`, `22H2`, Enterprise LTSC `2015`/`2016`/`2019`/`2021` | `x64`, `x86`, `ARM64` | Uses `ReleaseId` fallback prior to `20H2`; blocks upgraded OS on builds `< 14393`; adapts KB2769827 command syntax prior to `1809` (`17763`); distinguishes TPM `1.2` vs `2.0`. |
-| **Windows 11** | `21H2`, `22H2`, `23H2`, `24H2`, `25H2`, Enterprise LTSC `2024` | `x64`, `ARM64` | Enforces `FullyDecrypted` against Automatic Device Encryption (`0x80310039`), blocks `LOCAL SYSTEM` execution, verifies UEFI `Windows UEFI CA 2023` & TPM `2.0`. |
+| **Elevation & Architecture** (`.cmd` Stage 0) | `fltmc >nul 2>&1` + native `%WINDIR%\System32` (`%WINDIR%\Sysnative` when `PROCESSOR_ARCHITEW6432` is defined) | `net session >nul 2>&1` (if `fltmc` is restricted) | Prompted `[Y/N]` User Account Control (UAC) relaunch (60s timeout, default `No`) |
+| **OS Version & Build Metadata** (`Common-Helpers.ps1`) | `Get-CimInstance Win32_OperatingSystem` + Registry `DisplayVersion` (`20H2`+ / Win 11) | Registry `ReleaseId` (`1507`–`2004` / LTSC `2015`–`2019`) + `ProductName` / `CurrentBuildNumber` | .NET `[System.Environment]::OSVersion.Version.Build` + `$env:PROCESSOR_ARCHITECTURE` |
+| **Offline Network Detection** (`Check-OfflineNetwork.ps1`) | `Get-NetAdapter -Physical` + `Get-NetRoute` (`0.0.0.0/0`, `::/0`) correlated by `InterfaceIndex` | CIM `Win32_NetworkAdapterConfiguration` (`IPEnabled = True`, `DefaultIPGateway`) | .NET `[System.Net.NetworkInformation.NetworkInterface]::GetAllNetworkInterfaces()` (active non-loopback gateways) |
+| **AD & Microsoft Entra ID Join** (`Check-AuditIdentity.ps1`) | CIM `Win32_ComputerSystem.PartOfDomain` + `dsregcmd.exe /status` (`AzureAdJoined`, `WorkplaceJoined`) | Registry `Group Policy\History\MachineDomain` + `Control\CloudDomainJoin\JoinInfo` (Win 10 `1507`/`1511` or missing `dsregcmd`) | Interactive Workgroup + `AuditBoot` / `ImageState` gate |
+| **BitLocker / Device Encryption** (`Check-BitLocker.ps1`) | `Get-BitLockerVolume` (`OperatingSystem` & `FixedData` volumes) | Locale-independent CIM `Win32_EncryptableVolume` (`VolumeType` `0`/`1`, `GetConversionStatus` & `GetProtectionStatus`) | `manage-bde.exe -status <FixedDrive>:` scoped per `DriveType = 3` fixed disk with exit-code check |
+| **System Drive Free Space** (`Check-ServicingAndDisk.ps1`) | `Get-PSDrive -Name <SystemDrive>` (`Free`) | .NET `[System.IO.DriveInfo]` (`AvailableFreeSpace`) | Blocks below `5 GB` (`%SystemDrive%` resolved dynamically) |
+| **AppX Provisioning & Removal** (`Check-AppxParity.ps1`) | `Get-AppxProvisionedPackage -Online` vs `Get-AppxPackage -AllUsers`; `Remove-AppxPackage -AllUsers` (Build `>= 17763`) | Per-user `Remove-AppxPackage -Package` remediation (Windows 10 `1507`–`1803`, Builds `< 17763`) | Safe empty-baseline handling for Enterprise LTSC/LTSB images without Store apps |
+| **UEFI Secure Boot & TPM** (`Check-FirmwareAndSecurity.ps1`) | `Confirm-SecureBootUEFI` + `Get-SecureBootUEFI` (`SetupMode`, `db` `2011`/`2023`) + `Win32_Tpm.SpecVersion` + `Get-Tpm` | Registry `Control\SecureBoot\State\UEFISecureBootEnabled` + `Servicing\UEFICA2023Status` | Graceful Legacy/CSM BIOS & non-TPM advisory (never false-blocks Windows 10 Legacy hosts) |
+| **Panther Error Log Decoder** (`Decode-SysprepErrors.ps1`) | `%WINDIR%\System32\Sysprep\Panther\setuperr.log` (auto-normalizes `\Sysnative\` -> `\System32\` for 64-bit PowerShell) | `%WINDIR%\Panther\setuperr.log` | `%WINDIR%\Panther\UnattendGC\setuperr.log` |
 
 ---
 
 ## Quick Start
 
-1. Boot the reference Windows 10 or Windows 11 installation into **Audit Mode** (`Ctrl + Shift + F3` at the Out-of-Box Experience (OOBE) screen or via `autounattend.xml`) with **Ethernet unplugged and Wi-Fi off**.
-2. Immediately run `scripts\RUN-IMMEDIATELY-NO-INTERNET-AUDIT-MODE-START.cmd` from your USB drive (keep `scripts\modules\` beside it) to lock `AutoDownload = 2` and `DisableWindowsConsumerFeatures = 1` and validate baseline readiness.
-3. Connect network briefly only to install Windows Cumulative Updates and Original Equipment Manufacturer (OEM) drivers (do **not** sign into the Microsoft Store, join Active Directory or Microsoft Entra ID, or install Remote Monitoring and Management (RMM) / Endpoint Detection and Response (EDR) agents).
-4. Reboot in Audit Mode as needed to finish all servicing, then **disconnect Ethernet and Wi-Fi completely**.
-5. Run `scripts\Run-Sysprep.cmd` from USB to pass all 1:1 parity gates, remove temporary overrides, clear update/Panther caches, and execute `sysprep.exe /generalize /oobe /shutdown`.
+1. **Choose your standalone track** and copy the two `.cmd` scripts to a USB drive (no extra folders needed):
+   * **Windows 11 `25H2` (`26200`), `26H2` (`26300`), and newer:** Use `scripts\RUN-IMMEDIATELY-NO-INTERNET-AUDIT-MODE-START.cmd` and `scripts\Run-Sysprep.cmd`.
+   * **Windows 11 `24H2` (`26100`) and older / Windows 10 (`1507`–`22H2`, LTSB/LTSC):** Use `scripts\compatibility\RUN-IMMEDIATELY-NO-INTERNET-AUDIT-MODE-START-24H2-AND-OLDER.cmd` and `scripts\compatibility\Run-Sysprep-24H2-And-Older.cmd`.
+2. Boot the reference image into **Audit Mode** (`Ctrl + Shift + F3` at the Out-of-Box Experience (OOBE) screen or via `autounattend.xml`) with **Ethernet unplugged and Wi-Fi off**.
+3. Immediately run the **Audit Mode Start** script to lock `WindowsStore\AutoDownload = 2` (applies to Pro, Enterprise, and Education) and temporary `CloudContent\DisableWindowsConsumerFeatures = 1` (applies to Enterprise and Education; physical offline isolation protects all editions including Pro and Home) and validate baseline readiness.
+4. Connect network briefly only to install Windows Cumulative Updates and Original Equipment Manufacturer (OEM) drivers (do **not** sign into the Microsoft Store, join Active Directory or Microsoft Entra ID, or install Remote Monitoring and Management (RMM) / Endpoint Detection and Response (EDR) agents).
+5. Reboot in Audit Mode as needed to finish all servicing, then **disconnect Ethernet and Wi-Fi completely**.
+6. Run the matching **Run-Sysprep** script to pass all 1:1 parity gates, remove temporary overrides, clear update/Panther caches, and execute `start "" /wait sysprep.exe /generalize /oobe /shutdown`.
 
 ---
 
@@ -80,7 +113,7 @@ scripts/
 | **`Check-ServicingAndDisk.ps1`** | `Step 5` / `Check 4` | `%SystemDrive% >= 5 GB`, `TiWorker`/`TrustedInstaller`, `CBS\RebootPending`, `WU\RebootRequired`, `PendingFileRenameOperations` | Blocks `< 5 GB` in both scripts; warns in Start and blocks in Sysprep on active servicing or pending OS reboots (exit `5`). |
 | **`Check-AppxParity.ps1`** | `Step 4` / `Check 6` | `Get-AppxProvisionedPackage -Online` vs `Get-AppxPackage -AllUsers` (`Store`/`Developer`/`Enterprise`) | Warns in Start and blocks in Sysprep on per-user mismatches (`0x80073cf2`, exit `6`); prints build-aware KB2769827 fix. |
 | **`Check-FirmwareAndSecurity.ps1`** | `Steps 6–7` / `Check 5` | `Confirm-SecureBootUEFI`, `db` (`2011`/`2023`), `UEFICA2023Status`, `Win32_Tpm.SpecVersion`, `SecurityCenter2\AntivirusProduct` | Reports UEFI/TPM readiness; warns in Start and blocks in Sysprep on third-party AV/EDR agents (exit `5`). |
-| **`Decode-SysprepErrors.ps1`** | `Phase 4` (on error) | `%SYSPREP_DIR%\Panther\setuperr.log` (`%WINDIR%\Panther` fallback) | Prints last 20 lines and decodes `0x80073cf2`, `0x80310039`, `0x80070005`, `0x80070020`, `0xC004D307`, and `0x80070002`. |
+| **`Decode-SysprepErrors.ps1`** | `Phase 4` (on error) | `%WINDIR%\System32\Sysprep\Panther\setuperr.log` (`%WINDIR%\Panther` & `UnattendGC` fallbacks; normalizes `Sysnative`) | Prints last 20 lines and decodes `0x80073cf2`, `0x80310039`, `0x80070005`, `0x80070020`, `0xC004D307`, and `0x80070002`. |
 
 ---
 
@@ -95,14 +128,15 @@ scripts/
 | Exit Code | Meaning |
 | :--- | :--- |
 | `0` | Success (all checks passed / Sysprep succeeded) |
-| `1` | Elevation declined/failed, missing `scripts\modules\`, policy write failure, or `NT AUTHORITY\SYSTEM` context |
+| `1` | Elevation declined/failed, embedded payload error, policy write failure, or `NT AUTHORITY\SYSTEM` context |
 | `2` | Active network link or routed gateway detected (`AuditStart`) |
-| `3` | Unsupported OS build/upgrade (`< 14393`), declined Home edition, or BitLocker/Device Encryption active (`0x80310039`) |
-| `4` | Active Directory or Microsoft Entra ID joined, non-Audit Mode, or broken `CleanupState` |
+| `3` | Wrong OS build track (`< 26200` on Main `25H2+` script), unsupported OS build/upgrade (`< 14393`), declined Home edition, or BitLocker/Device Encryption active (`0x80310039`) |
+| `4` | Active Directory or Microsoft Entra ID joined, non-Audit Mode, or broken `CleanupState` / `GeneralizationState` |
 | `5` | Low disk space (`< 5 GB`), active servicing/reboot pending (`PreSysprep`), or third-party AV/EDR agent (`PreSysprep`) |
 | `6` | AppX provisioning parity mismatch (`0x80073cf2` / KB2769827 in `PreSysprep`) |
 | `7` | Active network detected or operator declined network isolation confirmation (`PreSysprep`) |
 | `8` | `sysprep.exe` binary not found in `%SYS_DIR%\Sysprep` |
+| `9` | `sysprep.exe` exited `0` without shutdown while writing errors to `Panther\setuperr.log` |
 
 ---
 
@@ -143,4 +177,8 @@ flowchart TD
 * [Win32_EncryptableVolume WMI/CIM Class](https://learn.microsoft.com/en-us/windows/win32/secprov/win32-encryptablevolume)
 * [manage-bde Command-Line Reference](https://learn.microsoft.com/en-us/windows-server/administration/windows-commands/manage-bde)
 * [Win32_Tpm WMI/CIM Class (`SpecVersion`)](https://learn.microsoft.com/en-us/windows/win32/secprov/win32-tpm)
+* [Windows 11 Release Information (`21H2`–`26H2`)](https://learn.microsoft.com/en-us/windows/release-health/windows11-release-information)
+* [Windows 10 Release Information (`1507`–`22H2`)](https://learn.microsoft.com/en-us/windows/release-health/release-information)
+* [PowerShell `about_Scripts` (`param` Statement Ordering)](https://learn.microsoft.com/en-us/powershell/module/microsoft.powershell.core/about/about_scripts)
+* [File System Redirector (`%WINDIR%\Sysnative` 32-bit vs 64-bit Rules)](https://learn.microsoft.com/en-us/windows/win32/winprog64/file-system-redirector)
 * [Windows Secure Boot Key Creation and Management Guidance (`Windows UEFI CA 2023`)](https://learn.microsoft.com/en-us/windows-hardware/manufacture/desktop/windows-secure-boot-key-creation-and-management-guidance)

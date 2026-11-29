@@ -3,6 +3,8 @@ import { Check, Copy, Download } from 'lucide-react';
 import { inspectScriptContent } from '../lib/sysprepEngine';
 import startScriptRaw from '../../scripts/RUN-IMMEDIATELY-NO-INTERNET-AUDIT-MODE-START.cmd?raw';
 import sysprepScriptRaw from '../../scripts/Run-Sysprep.cmd?raw';
+import compatStartRaw from '../../scripts/compatibility/RUN-IMMEDIATELY-NO-INTERNET-AUDIT-MODE-START-24H2-AND-OLDER.cmd?raw';
+import compatSysprepRaw from '../../scripts/compatibility/Run-Sysprep-24H2-And-Older.cmd?raw';
 import orchestratorRaw from '../../scripts/modules/Invoke-AuditSysprepChecks.ps1?raw';
 import commonHelpersRaw from '../../scripts/modules/Common-Helpers.ps1?raw';
 import offlineNetRaw from '../../scripts/modules/Check-OfflineNetwork.ps1?raw';
@@ -19,6 +21,8 @@ import changelogRaw from '../../CHANGELOG.md?raw';
 type FileKey =
   | 'start'
   | 'sysprep'
+  | 'compat-start'
+  | 'compat-sysprep'
   | 'orchestrator'
   | 'helpers'
   | 'network'
@@ -34,7 +38,7 @@ type FileKey =
 
 interface RepoFile {
   key: FileKey;
-  group: 'Entrypoints' | 'Modular PS1' | 'Docs';
+  group: 'Main25H2' | 'Compat24H2' | 'Modular PS1' | 'Docs';
   label: string;
   path: string;
   expectedEncoding: 'ASCII CRLF' | 'UTF-8 LF';
@@ -44,19 +48,35 @@ interface RepoFile {
 const REPO_FILES: RepoFile[] = [
   {
     key: 'start',
-    group: 'Entrypoints',
-    label: 'Audit Mode Start (.cmd)',
+    group: 'Main25H2',
+    label: 'Audit Mode Start (Win 11 25H2+ Standalone)',
     path: 'scripts/RUN-IMMEDIATELY-NO-INTERNET-AUDIT-MODE-START.cmd',
     expectedEncoding: 'ASCII CRLF',
     content: startScriptRaw,
   },
   {
     key: 'sysprep',
-    group: 'Entrypoints',
-    label: 'Run-Sysprep (.cmd)',
+    group: 'Main25H2',
+    label: 'Run-Sysprep (Win 11 25H2+ Standalone)',
     path: 'scripts/Run-Sysprep.cmd',
     expectedEncoding: 'ASCII CRLF',
     content: sysprepScriptRaw,
+  },
+  {
+    key: 'compat-start',
+    group: 'Compat24H2',
+    label: 'Audit Mode Start (24H2 & Older Compat Standalone)',
+    path: 'scripts/compatibility/RUN-IMMEDIATELY-NO-INTERNET-AUDIT-MODE-START-24H2-AND-OLDER.cmd',
+    expectedEncoding: 'ASCII CRLF',
+    content: compatStartRaw,
+  },
+  {
+    key: 'compat-sysprep',
+    group: 'Compat24H2',
+    label: 'Run-Sysprep (24H2 & Older Compat Standalone)',
+    path: 'scripts/compatibility/Run-Sysprep-24H2-And-Older.cmd',
+    expectedEncoding: 'ASCII CRLF',
+    content: compatSysprepRaw,
   },
   {
     key: 'orchestrator',
@@ -204,14 +224,21 @@ export const ScriptWorkbenchView: React.FC = () => {
               onChange={(e) => setActiveKey(e.target.value as FileKey)}
               className="rounded-md border border-slate-300 bg-white px-3 py-1.5 font-mono text-xs text-slate-900 focus:border-[#0067B8] focus:outline-none"
             >
-              <optgroup label="CMD Entrypoints (v2.0.0)">
-                {REPO_FILES.filter((f) => f.group === 'Entrypoints').map((file) => (
+              <optgroup label="Main Standalone — Win 11 25H2+ (v3.0.0)">
+                {REPO_FILES.filter((f) => f.group === 'Main25H2').map((file) => (
                   <option key={file.key} value={file.key}>
                     {file.path}
                   </option>
                 ))}
               </optgroup>
-              <optgroup label="Modular PowerShell 5.0/5.1 Engine (scripts/modules)">
+              <optgroup label="Compatibility Standalone — Win 10 & Win 11 <= 24H2 (v3.0.0)">
+                {REPO_FILES.filter((f) => f.group === 'Compat24H2').map((file) => (
+                  <option key={file.key} value={file.key}>
+                    {file.path}
+                  </option>
+                ))}
+              </optgroup>
+              <optgroup label="Synced Modular Reference Library (scripts/modules)">
                 {REPO_FILES.filter((f) => f.group === 'Modular PS1').map((file) => (
                   <option key={file.key} value={file.key}>
                     {file.path}

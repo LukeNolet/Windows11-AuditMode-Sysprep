@@ -20,7 +20,9 @@ function Test-AppxParityGate {
             $verStr = [string](Get-SafeProperty -InputObject $p -PropertyName 'Version' -DefaultValue '')
             $v = $null
             if (-not [string]::IsNullOrWhiteSpace($dispName) -and [Version]::TryParse($verStr, [ref]$v)) {
-                $prov[$dispName] = $v
+                if (-not $prov.ContainsKey($dispName) -or $v -gt $prov[$dispName]) {
+                    $prov[$dispName] = $v
+                }
             }
         }
     } catch {
@@ -56,7 +58,7 @@ function Test-AppxParityGate {
                 continue
             }
             $instState = [string](Get-SafeProperty -InputObject $u -PropertyName 'InstallState' -DefaultValue '')
-            if ($instState -eq 'Installed' -or $u.ToString() -match '\[Installed\]') {
+            if ($instState -match '^Installed' -or $u.ToString() -match '\[Installed') {
                 $isInstalled = $true
                 break
             }
@@ -91,7 +93,7 @@ function Test-AppxParityGate {
             Write-GateStatus -Level 'WARN' -Message 'Pre-existing AppX mismatch detected (will block Run-Sysprep.cmd with 0x80073cf2):'
         }
 
-        foreach ($b in ($bad | Select-Object -Unique)) {
+        foreach ($b in @($bad | Select-Object -Unique)) {
             Write-Host ('          - ' + $b) -ForegroundColor Yellow
         }
         Write-Host ''

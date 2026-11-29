@@ -41,6 +41,12 @@ export const PreFlightView: React.FC<PreFlightViewProps> = ({
 
   const handleOsPreset = (value: string) => {
     switch (value) {
+      case 'win11-26h2':
+        onStateChange({ ...state, osFamily: 'Windows 11', osVersion: '26H2', buildNumber: 26300 });
+        break;
+      case 'win11-25h2':
+        onStateChange({ ...state, osFamily: 'Windows 11', osVersion: '25H2', buildNumber: 26200 });
+        break;
       case 'win11-24h2':
         onStateChange({ ...state, osFamily: 'Windows 11', osVersion: '24H2', buildNumber: 26100 });
         break;
@@ -62,15 +68,19 @@ export const PreFlightView: React.FC<PreFlightViewProps> = ({
   };
 
   const currentOsKey =
-    state.buildNumber === 26100
-      ? 'win11-24h2'
-      : state.buildNumber === 22631
-        ? 'win11-23h2'
-        : state.buildNumber === 19045
-          ? 'win10-22h2'
-          : state.buildNumber === 17763
-            ? 'win10-1809'
-            : 'win10-1511';
+    state.buildNumber === 26300
+      ? 'win11-26h2'
+      : state.buildNumber === 26200
+        ? 'win11-25h2'
+        : state.buildNumber === 26100
+          ? 'win11-24h2'
+          : state.buildNumber === 22631
+            ? 'win11-23h2'
+            : state.buildNumber === 19045
+              ? 'win10-22h2'
+              : state.buildNumber === 17763
+                ? 'win10-1809'
+                : 'win10-1511';
 
   return (
     <div className="space-y-6">
@@ -192,7 +202,9 @@ export const PreFlightView: React.FC<PreFlightViewProps> = ({
                   onChange={(e) => handleOsPreset(e.target.value)}
                   className="w-full rounded-md border border-slate-300 bg-white px-2.5 py-1.5 text-sm text-slate-900 focus:border-[#0067B8] focus:outline-none"
                 >
-                  <option value="win11-24h2">Windows 11 24H2 (26100)</option>
+                  <option value="win11-26h2">Windows 11 26H2 (26300)</option>
+                  <option value="win11-25h2">Windows 11 25H2 (26200)</option>
+                  <option value="win11-24h2">Windows 11 24H2 / LTSC (26100)</option>
                   <option value="win11-23h2">Windows 11 23H2 (22631)</option>
                   <option value="win10-22h2">Windows 10 22H2 (19045)</option>
                   <option value="win10-1809">Windows 10 1809 LTSC (17763)</option>

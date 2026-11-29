@@ -26,7 +26,7 @@ export const AuditFindingsView: React.FC = () => {
             Official Microsoft Learn Audit Findings (Windows 10 &amp; 11)
           </h2>
           <p className="mt-0.5 text-sm text-slate-600">
-            Nine official Microsoft Learn verified fixes and Windows 10/11 compatibility upgrades implemented in v2.0.0 across the modular script suite.
+            Official Microsoft Learn verified fixes implemented in v3.0.0 across both standalone tracks (Main 25H2+ &amp; Compatibility &lt;= 24H2) and the modular reference library.
           </p>
         </div>
 
@@ -78,7 +78,7 @@ export const AuditFindingsView: React.FC = () => {
 
             <p className="mt-2 text-xs leading-relaxed text-slate-600">{finding.summary}</p>
             <p className="mt-2 text-xs leading-relaxed text-slate-800">
-              <span className="font-semibold">Proposed Fix:</span> {finding.fix}
+              <span className="font-semibold">Implemented Fix:</span> {finding.fix}
             </p>
           </article>
         ))}

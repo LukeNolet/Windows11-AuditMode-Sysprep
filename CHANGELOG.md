@@ -5,6 +5,40 @@ All notable changes to this project will be documented in this file.
 The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/),
 and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
+## [3.0.0] - 2026-11-29
+
+### Added
+- **Dual Standalone Tracks (Zero External File Dependencies):**
+  - **Main Standalone Track (`scripts/`):** Self-contained `RUN-IMMEDIATELY-NO-INTERNET-AUDIT-MODE-START.cmd` and `Run-Sysprep.cmd` targeting **Windows 11 `25H2` (Build `26200`), `26H2` (Build `26300`), and newer** (`x64` / `ARM64`). Blocks Build `< 26200` (exit `3`) and directs operators to `scripts\compatibility\`.
+  - **Compatibility Standalone Track (`scripts/compatibility/`):** Self-contained `RUN-IMMEDIATELY-NO-INTERNET-AUDIT-MODE-START-24H2-AND-OLDER.cmd` and `Run-Sysprep-24H2-And-Older.cmd` targeting **Windows 11 `24H2` (`26100`) and older**, including **Windows 11 `21H2`–`24H2` / LTSC `2024`** and **all Windows 10 (`1507`–`22H2`, LTSB `2015`/`2016`, LTSC `2019`/`2021`)** (`x64` / `x86` / `ARM64`), with an operator confirmation advisory when run on Build `>= 26200`.
+- Plain-text embedded PowerShell 5.0/5.1 payload loader (`:RunPayload` using `.IndexOf()` + `.Substring()` + `[scriptblock]::Create(...)`), eliminating temp `.ps1` files, `cmd.exe` escaping bugs, and the 8,191-character command-line limit.
+- Added all four standalone scripts to the web console `Script Workbench` and synced the `scripts/modules/` reference library.
+
+### Fixed
+- **Synchronous `sysprep.exe` Wait & Zero-Exit Error Popup Detection:** Switched `sysprep.exe` launch to `start "" /wait` and triggered the `setuperr.log` HRESULT decoder whenever either exit code is non-zero OR a newly written non-empty `Panther\setuperr.log` exists (exiting `9` if `sysprep.exe` returned `0` after logging a fatal GUI error).
+- **BitLocker Empty-Array False-Pass Guard:** Required `$vols.Count -gt 0` in Tier 1 (`Get-BitLockerVolume`) and `$encVols.Count -gt 0` in Tier 2 (`Win32_EncryptableVolume`) so an empty collection falls through to the next tier instead of falsely reporting `[PASS]`.
+- **AppX `Installed(pending removal)` Coverage:** Updated `PackageUserInformation` matching (`^Installed` / `\[Installed`) so pending-removal user packages cannot slip past the `0x80073cf2` parity gate.
+- **`GeneralizationState` Pre-Sysprep Enforcement:** Blocked `GeneralizationState != 7` in `PreSysprep` mode (retaining `[WARN]` in `AuditStart`) to prevent re-running Sysprep on a half-generalized image.
+- **`PendingFileRenameOperations` Empty-String Filter:** Ignored blank `REG_MULTI_SZ` entries before emitting a reboot advisory.
+
+## [2.0.1] - 2026-11-29
+
+### Added
+- Explicit support and full build-number matrix for **Windows 10 (`1507`–`22H2`, LTSC `2015`/`2016`/`2019`/`2021`)** and **Windows 11 (`21H2`–`26H2`, including `25H2` [Build `26200`], `26H2` [Build `26300`], and LTSC `2024`)** across both `.cmd` entrypoints, modular PowerShell checks, `README.md`, and the web console simulator.
+- Multi-tier compatibility fallback layers across all modular checks (documented in `README.md`): registry + `.NET Environment` OS metadata fallback (`Common-Helpers.ps1`), Tier 3 `.NET NetworkInterface` gateway fallback (`Check-OfflineNetwork.ps1`), registry AD `MachineDomain` and Entra ID `CloudDomainJoin\JoinInfo` fallbacks (`Check-AuditIdentity.ps1`), `.NET DriveInfo` free-space fallback (`Check-ServicingAndDisk.ps1`), and `SecureBoot\State\UEFISecureBootEnabled` registry fallback (`Check-FirmwareAndSecurity.ps1`).
+- `%WINDIR%\Panther\UnattendGC\setuperr.log` fallback inspection in `Decode-SysprepErrors.ps1`.
+- Official Microsoft Learn documentation links for Windows 11/10 Release Information, `about_Scripts`, and the Windows File System Redirector (`Sysnative`).
+
+### Fixed
+- **Fatal PowerShell 5.0/5.1 `ParserError`:** Moved top-level `param(...)` blocks above `Set-StrictMode -Version 2.0` in `scripts/modules/Invoke-AuditSysprepChecks.ps1` and `scripts/modules/Decode-SysprepErrors.ps1` per Microsoft Learn `about_Scripts`.
+- **64-bit `Sysnative` Log Lookup Failure:** Normalized `\Sysnative\` to `\System32\` inside `Decode-SysprepErrors.ps1` and updated `Run-Sysprep.cmd` to pass `%WINDIR%\System32\Sysprep` to 64-bit `powershell.exe` (64-bit processes cannot resolve `%WINDIR%\Sysnative` per Microsoft Learn File System Redirector).
+- **Null-Value False-Pass in `Common-Helpers.ps1`:** Updated `Get-SafeProperty` to return `-DefaultValue` when an existing property has a `$null` value, preventing `[int]$null` from silently coercing to `0` (`FullyDecrypted` / `Protection Off`) in `Check-BitLocker.ps1`.
+- **StrictMode 2.0 Scalar `.Count` / Indexing in `Check-FirmwareAndSecurity.ps1`:** Wrapped `Win32_Tpm.SpecVersion` split output and `Get-SecureBootUEFI SetupMode` bytes in `@(...)` so single-element responses never throw `PropertyNotFoundException`.
+- **IPv4-Only `Get-NetRoute` Exception in `Check-OfflineNetwork.ps1`:** Filtered `0.0.0.0/0` and `::/0` via `Where-Object` instead of `-DestinationPrefix` array so hosts without an IPv6 default route do not trigger `ObjectNotFound` before `InterfaceIndex` correlation.
+- **`Win32_EncryptableVolume` Fixed-Volume Scope in `Check-BitLocker.ps1`:** Filtered Tier 2 CIM checks by official `VolumeType` (`0 = OperatingSystem`, `1 = FixedData`, excluding `2 = Removable`) with `DriveLetter` / `DeviceID` fallback, and added Windows 11 `24H2`/`25H2`/`26H2` residual encryption metadata remediation guidance.
+- **8.3 Short-Path `%TEMP%` Self-Deletion Guard in `Run-Sysprep.cmd`:** Resolved `%TEMP%` to its long path (`%%~fI`) before comparing against `!SCRIPT_DIR!`.
+- **AppX Provisioned Version Tracking in `Check-AppxParity.ps1`:** Retained the highest provisioned version per `DisplayName` and wrapped `Select-Object -Unique` in `@(...)`.
+
 ## [2.0.0] - 2026-11-29
 
 ### Added

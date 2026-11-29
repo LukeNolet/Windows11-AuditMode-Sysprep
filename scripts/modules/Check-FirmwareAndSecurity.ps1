@@ -13,12 +13,18 @@ function Test-FirmwareAndTpmCheck {
     try {
         $sbEnabled = [bool](Confirm-SecureBootUEFI -ErrorAction Stop)
     } catch {
-        $uefiSupported = $false
-        Write-GateStatus -Level 'WARN' -Message 'Secure Boot unsupported or Legacy/CSM BIOS boot detected.'
-        if ($OsInfo.BuildNumber -ge 22000) {
-            Write-Host '       ACTION: Switch firmware from Legacy/CSM to UEFI Native and enable Secure Boot for Windows 11.' -ForegroundColor Gray
+        $sbReg = Get-ItemProperty -Path 'HKLM:\SYSTEM\CurrentControlSet\Control\SecureBoot\State' -ErrorAction SilentlyContinue
+        $sbRegVal = Get-SafeProperty -InputObject $sbReg -PropertyName 'UEFISecureBootEnabled' -DefaultValue $null
+        if ($null -ne $sbRegVal) {
+            $sbEnabled = ([int]$sbRegVal -eq 1)
         } else {
-            Write-Host '       NOTE  : Windows 10 supports Legacy BIOS, but UEFI Native + Secure Boot is recommended for Autopilot.' -ForegroundColor Gray
+            $uefiSupported = $false
+            Write-GateStatus -Level 'WARN' -Message 'Secure Boot unsupported or Legacy/CSM BIOS boot detected.'
+            if ($OsInfo.BuildNumber -ge 22000) {
+                Write-Host '       ACTION: Switch firmware from Legacy/CSM to UEFI Native and enable Secure Boot for Windows 11.' -ForegroundColor Gray
+            } else {
+                Write-Host '       NOTE  : Windows 10 supports Legacy BIOS, but UEFI Native + Secure Boot is recommended for Autopilot.' -ForegroundColor Gray
+            }
         }
     }
 
@@ -32,7 +38,8 @@ function Test-FirmwareAndTpmCheck {
 
         try {
             $smVar = Get-SecureBootUEFI -Name SetupMode -ErrorAction Stop
-            if ($null -ne $smVar -and $smVar.Bytes.Length -gt 0 -and $smVar.Bytes[0] -ne 0) {
+            $smBytes = if ($null -ne $smVar) { @(Get-SafeProperty -InputObject $smVar -PropertyName 'Bytes' -DefaultValue @()) } else { @() }
+            if ($smBytes.Count -gt 0 -and $smBytes[0] -ne 0) {
                 Write-GateStatus -Level 'WARN' -Message 'UEFI SetupMode = 1 (Keys not in User/Deployed mode).'
                 Write-Host '       ACTION: Restore factory Secure Boot keys in BIOS before enrolling 2023 keys.' -ForegroundColor Gray
             }
@@ -63,7 +70,7 @@ function Test-FirmwareAndTpmCheck {
         if ($null -ne $cimTpm) {
             $rawSpec = [string](Get-SafeProperty -InputObject $cimTpm -PropertyName 'SpecVersion' -DefaultValue '')
             if (-not [string]::IsNullOrWhiteSpace($rawSpec)) {
-                $parts = $rawSpec -split ',' | ForEach-Object { $_.Trim() } | Where-Object { $_ -ne '' }
+                $parts = @($rawSpec -split ',' | ForEach-Object { $_.Trim() } | Where-Object { $_ -ne '' })
                 if ($parts.Count -gt 0) {
                     $specVersion = $parts[0]
                 }
@@ -109,7 +116,7 @@ function Test-SecurityAgentGate {
     $tp = Get-SafeProperty -InputObject $tpProp -PropertyName 'TamperProtection' -DefaultValue $null
 
     if ($found.Count -gt 0) {
-        $agentList = ($found | Select-Object -Unique) -join ', '
+        $agentList = (@($found | Select-Object -Unique)) -join ', '
         if ($Mode -eq 'PreSysprep') {
             Write-GateStatus -Level 'BLOCKED' -Message ('Third-party endpoint security agent(s) detected: ' + $agentList)
             Write-Host '          EXPLANATION : Capturing an image with endpoint agents installed clones the same' -ForegroundColor Gray
