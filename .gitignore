@@ -20,3 +20,25 @@ Desktop.ini
 /logs/
 /output/
 /dist/
+
+# Local AI instructions, handover notes, and workspace attachments (never sync to GitHub)
+/.aistudio/
+/public/assets/aistudio/
+*handover*
+*HANDOVER*
+*ai-instructions*
+*AI-INSTRUCTIONS*
+*ai_instructions*
+gemini-code-*.txt
+
+# Screenshots, recordings, and browser verification captures (never sync to GitHub)
+/.playwright-cli/
+/screenshots/
+*.png
+*.jpg
+*.jpeg
+*.gif
+*.webp
+*.bmp
+*.webm
+*.mp4
