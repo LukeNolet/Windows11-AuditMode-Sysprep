@@ -1,44 +1,40 @@
 import React, { useMemo, useState } from 'react';
-import { Check, Copy, Download } from 'lucide-react';
+import { Check, Copy, Download, FileText } from 'lucide-react';
 import { inspectScriptContent } from '../lib/sysprepEngine';
 import startScriptRaw from '../../scripts/RUN-IMMEDIATELY-NO-INTERNET-AUDIT-MODE-START.cmd?raw';
 import sysprepScriptRaw from '../../scripts/Run-Sysprep.cmd?raw';
-import compatStartRaw from '../../scripts/compatibility/RUN-IMMEDIATELY-NO-INTERNET-AUDIT-MODE-START-24H2-AND-OLDER.cmd?raw';
-import compatSysprepRaw from '../../scripts/compatibility/Run-Sysprep-24H2-And-Older.cmd?raw';
-import orchestratorRaw from '../../scripts/modules/Invoke-AuditSysprepChecks.ps1?raw';
-import commonHelpersRaw from '../../scripts/modules/Common-Helpers.ps1?raw';
-import offlineNetRaw from '../../scripts/modules/Check-OfflineNetwork.ps1?raw';
-import osEditionRaw from '../../scripts/modules/Check-OsAndEdition.ps1?raw';
-import auditIdentityRaw from '../../scripts/modules/Check-AuditIdentity.ps1?raw';
-import bitLockerRaw from '../../scripts/modules/Check-BitLocker.ps1?raw';
-import servicingRaw from '../../scripts/modules/Check-ServicingAndDisk.ps1?raw';
-import appxParityRaw from '../../scripts/modules/Check-AppxParity.ps1?raw';
-import firmwareSecRaw from '../../scripts/modules/Check-FirmwareAndSecurity.ps1?raw';
-import decodeErrorsRaw from '../../scripts/modules/Decode-SysprepErrors.ps1?raw';
+import commonHelpersRaw from '../../scripts/components/Common-Helpers.ps1?raw';
+import toolkitLogRaw from '../../scripts/components/Write-ToolkitLog.ps1?raw';
+import consoleProgressRaw from '../../scripts/components/Repair-ConsoleProgress.ps1?raw';
+import osAuditStateRaw from '../../scripts/components/Check-OsAndAuditState.ps1?raw';
+import autopilotReadinessRaw from '../../scripts/components/Check-AutopilotReadiness.ps1?raw';
+import offlineNetRaw from '../../scripts/components/Check-OfflineNetwork.ps1?raw';
+import bitLockerRaw from '../../scripts/components/Check-BitLocker.ps1?raw';
+import appxParityRaw from '../../scripts/components/Check-AppxParity.ps1?raw';
+import lockStorePolicyRaw from '../../scripts/components/Lock-StorePolicy.ps1?raw';
+import decodeErrorsRaw from '../../scripts/components/Decode-SysprepErrors.ps1?raw';
 import readmeRaw from '../../README.md?raw';
 import changelogRaw from '../../CHANGELOG.md?raw';
 
 type FileKey =
   | 'start'
   | 'sysprep'
-  | 'compat-start'
-  | 'compat-sysprep'
-  | 'orchestrator'
   | 'helpers'
+  | 'log'
+  | 'console'
+  | 'os-audit'
+  | 'autopilot'
   | 'network'
-  | 'os'
-  | 'identity'
   | 'bitlocker'
-  | 'servicing'
   | 'appx'
-  | 'firmware'
+  | 'store-policy'
   | 'decoder'
   | 'readme'
   | 'changelog';
 
 interface RepoFile {
   key: FileKey;
-  group: 'Main25H2' | 'Compat24H2' | 'Modular PS1' | 'Docs';
+  group: 'Orchestrators' | 'Components' | 'Docs';
   label: string;
   path: string;
   expectedEncoding: 'ASCII CRLF' | 'UTF-8 LF';
@@ -48,113 +44,97 @@ interface RepoFile {
 const REPO_FILES: RepoFile[] = [
   {
     key: 'start',
-    group: 'Main25H2',
-    label: 'Audit Mode Start (Win 11 25H2+ Standalone)',
+    group: 'Orchestrators',
+    label: 'Audit Mode Start Orchestrator (v3.1.0)',
     path: 'scripts/RUN-IMMEDIATELY-NO-INTERNET-AUDIT-MODE-START.cmd',
     expectedEncoding: 'ASCII CRLF',
     content: startScriptRaw,
   },
   {
     key: 'sysprep',
-    group: 'Main25H2',
-    label: 'Run-Sysprep (Win 11 25H2+ Standalone)',
+    group: 'Orchestrators',
+    label: 'Run-Sysprep Orchestrator (v3.1.0)',
     path: 'scripts/Run-Sysprep.cmd',
     expectedEncoding: 'ASCII CRLF',
     content: sysprepScriptRaw,
   },
   {
-    key: 'compat-start',
-    group: 'Compat24H2',
-    label: 'Audit Mode Start (24H2 & Older Compat Standalone)',
-    path: 'scripts/compatibility/RUN-IMMEDIATELY-NO-INTERNET-AUDIT-MODE-START-24H2-AND-OLDER.cmd',
-    expectedEncoding: 'ASCII CRLF',
-    content: compatStartRaw,
-  },
-  {
-    key: 'compat-sysprep',
-    group: 'Compat24H2',
-    label: 'Run-Sysprep (24H2 & Older Compat Standalone)',
-    path: 'scripts/compatibility/Run-Sysprep-24H2-And-Older.cmd',
-    expectedEncoding: 'ASCII CRLF',
-    content: compatSysprepRaw,
-  },
-  {
-    key: 'orchestrator',
-    group: 'Modular PS1',
-    label: 'Invoke-AuditSysprepChecks.ps1',
-    path: 'scripts/modules/Invoke-AuditSysprepChecks.ps1',
-    expectedEncoding: 'ASCII CRLF',
-    content: orchestratorRaw,
-  },
-  {
     key: 'helpers',
-    group: 'Modular PS1',
+    group: 'Components',
     label: 'Common-Helpers.ps1',
-    path: 'scripts/modules/Common-Helpers.ps1',
+    path: 'scripts/components/Common-Helpers.ps1',
     expectedEncoding: 'ASCII CRLF',
     content: commonHelpersRaw,
   },
   {
+    key: 'log',
+    group: 'Components',
+    label: 'Write-ToolkitLog.ps1',
+    path: 'scripts/components/Write-ToolkitLog.ps1',
+    expectedEncoding: 'ASCII CRLF',
+    content: toolkitLogRaw,
+  },
+  {
+    key: 'console',
+    group: 'Components',
+    label: 'Repair-ConsoleProgress.ps1',
+    path: 'scripts/components/Repair-ConsoleProgress.ps1',
+    expectedEncoding: 'ASCII CRLF',
+    content: consoleProgressRaw,
+  },
+  {
+    key: 'os-audit',
+    group: 'Components',
+    label: 'Check-OsAndAuditState.ps1',
+    path: 'scripts/components/Check-OsAndAuditState.ps1',
+    expectedEncoding: 'ASCII CRLF',
+    content: osAuditStateRaw,
+  },
+  {
+    key: 'autopilot',
+    group: 'Components',
+    label: 'Check-AutopilotReadiness.ps1',
+    path: 'scripts/components/Check-AutopilotReadiness.ps1',
+    expectedEncoding: 'ASCII CRLF',
+    content: autopilotReadinessRaw,
+  },
+  {
     key: 'network',
-    group: 'Modular PS1',
+    group: 'Components',
     label: 'Check-OfflineNetwork.ps1',
-    path: 'scripts/modules/Check-OfflineNetwork.ps1',
+    path: 'scripts/components/Check-OfflineNetwork.ps1',
     expectedEncoding: 'ASCII CRLF',
     content: offlineNetRaw,
   },
   {
-    key: 'os',
-    group: 'Modular PS1',
-    label: 'Check-OsAndEdition.ps1',
-    path: 'scripts/modules/Check-OsAndEdition.ps1',
-    expectedEncoding: 'ASCII CRLF',
-    content: osEditionRaw,
-  },
-  {
-    key: 'identity',
-    group: 'Modular PS1',
-    label: 'Check-AuditIdentity.ps1',
-    path: 'scripts/modules/Check-AuditIdentity.ps1',
-    expectedEncoding: 'ASCII CRLF',
-    content: auditIdentityRaw,
-  },
-  {
     key: 'bitlocker',
-    group: 'Modular PS1',
+    group: 'Components',
     label: 'Check-BitLocker.ps1',
-    path: 'scripts/modules/Check-BitLocker.ps1',
+    path: 'scripts/components/Check-BitLocker.ps1',
     expectedEncoding: 'ASCII CRLF',
     content: bitLockerRaw,
   },
   {
-    key: 'servicing',
-    group: 'Modular PS1',
-    label: 'Check-ServicingAndDisk.ps1',
-    path: 'scripts/modules/Check-ServicingAndDisk.ps1',
-    expectedEncoding: 'ASCII CRLF',
-    content: servicingRaw,
-  },
-  {
     key: 'appx',
-    group: 'Modular PS1',
+    group: 'Components',
     label: 'Check-AppxParity.ps1',
-    path: 'scripts/modules/Check-AppxParity.ps1',
+    path: 'scripts/components/Check-AppxParity.ps1',
     expectedEncoding: 'ASCII CRLF',
     content: appxParityRaw,
   },
   {
-    key: 'firmware',
-    group: 'Modular PS1',
-    label: 'Check-FirmwareAndSecurity.ps1',
-    path: 'scripts/modules/Check-FirmwareAndSecurity.ps1',
+    key: 'store-policy',
+    group: 'Components',
+    label: 'Lock-StorePolicy.ps1',
+    path: 'scripts/components/Lock-StorePolicy.ps1',
     expectedEncoding: 'ASCII CRLF',
-    content: firmwareSecRaw,
+    content: lockStorePolicyRaw,
   },
   {
     key: 'decoder',
-    group: 'Modular PS1',
+    group: 'Components',
     label: 'Decode-SysprepErrors.ps1',
-    path: 'scripts/modules/Decode-SysprepErrors.ps1',
+    path: 'scripts/components/Decode-SysprepErrors.ps1',
     expectedEncoding: 'ASCII CRLF',
     content: decodeErrorsRaw,
   },
@@ -224,22 +204,15 @@ export const ScriptWorkbenchView: React.FC = () => {
               onChange={(e) => setActiveKey(e.target.value as FileKey)}
               className="rounded-md border border-slate-300 bg-white px-3 py-1.5 font-mono text-xs text-slate-900 focus:border-[#0067B8] focus:outline-none"
             >
-              <optgroup label="Main Standalone — Win 11 25H2+ (v3.0.0)">
-                {REPO_FILES.filter((f) => f.group === 'Main25H2').map((file) => (
+              <optgroup label="Orchestrators (.cmd) — v3.1.0">
+                {REPO_FILES.filter((f) => f.group === 'Orchestrators').map((file) => (
                   <option key={file.key} value={file.key}>
                     {file.path}
                   </option>
                 ))}
               </optgroup>
-              <optgroup label="Compatibility Standalone — Win 10 & Win 11 <= 24H2 (v3.0.0)">
-                {REPO_FILES.filter((f) => f.group === 'Compat24H2').map((file) => (
-                  <option key={file.key} value={file.key}>
-                    {file.path}
-                  </option>
-                ))}
-              </optgroup>
-              <optgroup label="Synced Modular Reference Library (scripts/modules)">
-                {REPO_FILES.filter((f) => f.group === 'Modular PS1').map((file) => (
+              <optgroup label="Modular PowerShell Components (scripts/components/)">
+                {REPO_FILES.filter((f) => f.group === 'Components').map((file) => (
                   <option key={file.key} value={file.key}>
                     {file.path}
                   </option>
@@ -256,7 +229,15 @@ export const ScriptWorkbenchView: React.FC = () => {
           </label>
         </div>
 
-        <div className="flex items-center gap-2">
+        <div className="flex flex-wrap items-center gap-2">
+          <a
+            href="/docs/Windows11_AuditMode_Sysprep_Guide.pdf"
+            download="Windows11_AuditMode_Sysprep_Guide.pdf"
+            className="inline-flex items-center gap-1.5 rounded-md border border-slate-200 bg-white px-3 py-1.5 text-xs font-medium text-slate-700 whitespace-nowrap hover:bg-slate-50 transition-colors"
+          >
+            <FileText className="h-3.5 w-3.5 text-[#0067B8]" aria-hidden="true" />
+            Download Guide PDF
+          </a>
           <button
             type="button"
             onClick={handleCopy}
@@ -285,43 +266,60 @@ export const ScriptWorkbenchView: React.FC = () => {
         </div>
       </div>
 
-      {/* Live encoding and policy verification bar */}
-      <div className="flex flex-wrap items-center gap-x-4 gap-y-1 text-xs text-slate-600">
-        <span className="font-mono font-medium text-slate-900">{activeFile.path}</span>
-        <span aria-hidden="true">·</span>
-        <span className="font-mono tabular-nums">{inspection.lineCount} lines</span>
-        <span aria-hidden="true">·</span>
-        <span className="font-mono tabular-nums">
-          CRLF {inspection.crlfCount} / LF {inspection.lfOnlyCount}
-        </span>
-        <span aria-hidden="true">·</span>
-        <span
-          className={
-            isScript && !inspection.isPureAsciiCrlf
-              ? 'font-medium text-[#D97706]'
-              : 'font-medium text-[#16A34A]'
-          }
-        >
-          {isScript
-            ? inspection.isPureAsciiCrlf
-              ? 'Pure ASCII + CRLF Verified'
-              : `Non-ASCII: ${inspection.nonAsciiChars}, LF-only: ${inspection.lfOnlyCount}`
-            : 'UTF-8 LF Documentation'}
-        </span>
-        {isScript && (
-          <>
-            <span aria-hidden="true">·</span>
-            <span className={inspection.hasStrictMode ? 'text-[#16A34A]' : 'text-[#D97706]'}>
-              {inspection.hasStrictMode ? 'StrictMode 2.0' : 'No StrictMode'}
-            </span>
-            <span aria-hidden="true">·</span>
-            <span className={inspection.deprecatedHits.length === 0 ? 'text-[#16A34A]' : 'text-[#DC2626]'}>
-              {inspection.deprecatedHits.length === 0
-                ? 'Zero Deprecated APIs'
-                : `Deprecated: ${inspection.deprecatedHits.join(', ')}`}
-            </span>
-          </>
-        )}
+      {/* CLI switch quick reference + live encoding verification bar */}
+      <div className="space-y-2">
+        <div className="flex flex-wrap items-center gap-x-3 gap-y-1 rounded-md border border-slate-200 bg-white px-3.5 py-2 text-xs text-slate-600">
+          <span className="font-medium text-slate-900">CLI Switches:</span>
+          <span className="font-mono text-slate-700">/NonInteractive</span>
+          <span aria-hidden="true">·</span>
+          <span className="font-mono text-slate-700">/ForcePS5</span>
+          <span aria-hidden="true">·</span>
+          <span className="font-mono text-slate-700">/NoLog</span>
+          <span aria-hidden="true">·</span>
+          <span className="font-mono text-slate-700">/NoWT</span>
+          <span aria-hidden="true">·</span>
+          <span className="font-mono text-slate-700">/AllowScroll</span>
+        </div>
+
+        <div className="flex flex-wrap items-center gap-x-4 gap-y-1 text-xs text-slate-600">
+          <span className="font-mono font-medium text-slate-900">{activeFile.path}</span>
+          <span aria-hidden="true">·</span>
+          <span className="font-mono tabular-nums">{inspection.lineCount} lines</span>
+          <span aria-hidden="true">·</span>
+          <span className="font-mono tabular-nums">
+            CRLF {inspection.crlfCount} / LF {inspection.lfOnlyCount}
+          </span>
+          <span aria-hidden="true">·</span>
+          <span
+            className={
+              isScript && !inspection.isPureAsciiCrlf
+                ? 'font-medium text-[#D97706]'
+                : 'font-medium text-[#16A34A]'
+            }
+          >
+            {isScript
+              ? inspection.isPureAsciiCrlf
+                ? 'Pure ASCII + CRLF Verified'
+                : `Non-ASCII: ${inspection.nonAsciiChars}, LF-only: ${inspection.lfOnlyCount}`
+              : 'UTF-8 LF Documentation'}
+          </span>
+          {isScript && (
+            <>
+              <span aria-hidden="true">·</span>
+              <span className={inspection.hasStrictMode ? 'text-[#16A34A]' : 'text-[#D97706]'}>
+                {inspection.hasStrictMode ? 'StrictMode 2.0' : 'No StrictMode'}
+              </span>
+              <span aria-hidden="true">·</span>
+              <span
+                className={inspection.deprecatedHits.length === 0 ? 'text-[#16A34A]' : 'text-[#DC2626]'}
+              >
+                {inspection.deprecatedHits.length === 0
+                  ? 'Zero Deprecated APIs'
+                  : `Deprecated: ${inspection.deprecatedHits.join(', ')}`}
+              </span>
+            </>
+          )}
+        </div>
       </div>
 
       {/* Source code viewer */}

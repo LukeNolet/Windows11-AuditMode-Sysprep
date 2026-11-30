@@ -88,7 +88,7 @@ export const ErrorDecoderView: React.FC = () => {
                   <a
                     href={item.learnUrl}
                     target="_blank"
-                    rel="noreferrer"
+                    rel="noopener noreferrer"
                     className="inline-flex shrink-0 items-center gap-1 text-xs font-medium text-[#0067B8] hover:underline whitespace-nowrap"
                   >
                     Microsoft Learn

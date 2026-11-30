@@ -1,636 +1,474 @@
 @echo off
 setlocal EnableExtensions DisableDelayedExpansion
-:: Version: 3.0.0 (Main Standalone - Windows 11 25H2 and Newer)
-:: Target : Windows 11 25H2 (Build 26200), 26H2 (Build 26300), and Newer (x64 / ARM64)
-:: Note   : For Windows 11 24H2 (26100) and older (including Windows 10), use:
-::          scripts\compatibility\Run-Sysprep-24H2-And-Older.cmd
-
-:: Capture script paths before enabling delayed expansion so paths containing "!" stay intact
+:: Version: 3.1.0
 set "SCRIPT_PATH=%~f0"
 set "SCRIPT_DIR=%~dp0"
+set "SYS_DIR=%SystemRoot%\System32"
+if defined PROCESSOR_ARCHITEW6432 set "SYS_DIR=%SystemRoot%\Sysnative"
+set "PS5_EXE=%SYS_DIR%\WindowsPowerShell\v1.0\powershell.exe"
+set "PS_EXE=%PS5_EXE%"
+set "FORCE_PS5=0"
+set "TOOLKIT_NONINTERACTIVE=0"
+set "TOOLKIT_SKIP_WT_PROMPT=0"
+set "TOOLKIT_NO_LOG=0"
+set "TOOLKIT_ALLOW_SCROLL=0"
+set "TOOLKIT_PAUSED_FLAG=%TEMP%\tk_paused_%RANDOM%_%RANDOM%.tmp"
+if exist "%TOOLKIT_PAUSED_FLAG%" del /f /q "%TOOLKIT_PAUSED_FLAG%" >nul 2>&1
 
-setlocal EnableDelayedExpansion
+:PARSE_ARGS
+if "%~1"=="" goto ARGS_DONE
+if /I "%~1"=="/ForcePS5" (set "FORCE_PS5=1" & shift & goto PARSE_ARGS)
+if /I "%~1"=="-ForcePS5" (set "FORCE_PS5=1" & shift & goto PARSE_ARGS)
+if /I "%~1"=="/NonInteractive" (set "TOOLKIT_NONINTERACTIVE=1" & shift & goto PARSE_ARGS)
+if /I "%~1"=="-NonInteractive" (set "TOOLKIT_NONINTERACTIVE=1" & shift & goto PARSE_ARGS)
+if /I "%~1"=="/NoWT" (set "TOOLKIT_SKIP_WT_PROMPT=1" & shift & goto PARSE_ARGS)
+if /I "%~1"=="-NoWT" (set "TOOLKIT_SKIP_WT_PROMPT=1" & shift & goto PARSE_ARGS)
+if /I "%~1"=="/NoLog" (set "TOOLKIT_NO_LOG=1" & shift & goto PARSE_ARGS)
+if /I "%~1"=="-NoLog" (set "TOOLKIT_NO_LOG=1" & shift & goto PARSE_ARGS)
+if /I "%~1"=="/AllowScroll" (set "TOOLKIT_ALLOW_SCROLL=1" & shift & goto PARSE_ARGS)
+if /I "%~1"=="-AllowScroll" (set "TOOLKIT_ALLOW_SCROLL=1" & shift & goto PARSE_ARGS)
+shift
+goto PARSE_ARGS
+:ARGS_DONE
 
-:: ============================================================================
-::  0. RESOLVE 64-BIT SYSTEM PATHS & PROMPTED UAC ELEVATION (Y/N)
-:: ============================================================================
-set "SYS_DIR=%WINDIR%\System32"
-if defined PROCESSOR_ARCHITEW6432 set "SYS_DIR=%WINDIR%\Sysnative"
-set "PS_EXE=%SYS_DIR%\WindowsPowerShell\v1.0\powershell.exe"
-set "SYSPREP_DIR=%SYS_DIR%\Sysprep"
+set "PF64=%ProgramFiles%"
+if defined ProgramW6432 set "PF64=%ProgramW6432%"
+if "%FORCE_PS5%"=="0" (
+    if exist "%PF64%\PowerShell\7\pwsh.exe" set "PS_EXE=%PF64%\PowerShell\7\pwsh.exe"
+)
+if not exist "%PS_EXE%" set "PS_EXE=%PS5_EXE%"
 
+set "PATH=%SYS_DIR%;%SystemRoot%\System32;%SystemRoot%;%SystemRoot%\System32\Wbem;%SystemRoot%\System32\WindowsPowerShell\v1.0"
+cd /d "%SystemRoot%\System32" >nul 2>&1
+
+:: 1. ADMINISTRATOR CHECK & SIGNED CMD.EXE UAC ELEVATION (DEFAULT YES IN 60s)
+:: ----------------------------------------------------------------------------
 set "IS_ADMIN=0"
-fltmc >nul 2>&1
-if !errorlevel! equ 0 (
-    set "IS_ADMIN=1"
-) else (
-    net session >nul 2>&1
-    if !errorlevel! equ 0 set "IS_ADMIN=1"
-)
+"%SYS_DIR%\fltmc.exe" >nul 2>&1
+if "%ERRORLEVEL%"=="0" set "IS_ADMIN=1"
+if "%IS_ADMIN%"=="1" goto ADMIN_OK
 
-if "!IS_ADMIN!" neq "1" (
-    echo [WARNING] This script was NOT launched as Administrator.
-    echo           Administrator privileges are required to validate system readiness,
-    echo           clean update caches, and run sysprep.exe /generalize /oobe /shutdown.
+"%SYS_DIR%\whoami.exe" /groups 2>nul | "%SYS_DIR%\findstr.exe" /C:"S-1-16-12288" /C:"S-1-16-16384" >nul 2>&1
+if "%ERRORLEVEL%"=="0" set "IS_ADMIN=1"
+if "%IS_ADMIN%"=="1" goto ADMIN_OK
+
+echo [WARNING] This script was NOT launched as Administrator.
+echo           Administrator privileges are required to validate Sysprep readiness,
+echo           check BitLocker/Appx blockers, and execute sysprep.exe.
+echo.
+if /I "%TOOLKIT_NONINTERACTIVE%"=="1" (
+    echo [ABORTED] Non-interactive session lacks Administrator privileges.
+    exit /b 1
+)
+"%SYS_DIR%\choice.exe" /C YN /T 60 /D Y /N /M "Elevate to Administrator via User Account Control (UAC) now? [Y/N] (Defaults to Yes in 60s): "
+if not "%ERRORLEVEL%"=="1" (
     echo.
-    choice /C YN /T 60 /D N /N /M "Elevate to Administrator via User Account Control (UAC) now? [Y/N]: "
-    if errorlevel 2 (
-        echo.
-        echo [ABORTED] Elevation declined or timed out. Right-click the script and select
-        echo           "Run as administrator" when ready.
-        pause
-        exit /b 1
-    )
-    "%PS_EXE%" -NoProfile -ExecutionPolicy Bypass -Command ^
-      "Set-StrictMode -Version 2.0; try { Start-Process -FilePath $env:SCRIPT_PATH -Verb RunAs } catch { exit 1 }"
-    if !errorlevel! neq 0 (
-        echo [ERROR] UAC elevation prompt was cancelled or failed.
-        pause
-        exit /b 1
-    )
-    exit /b 0
-)
-
-pushd "!SCRIPT_DIR!" >nul 2>&1
-
-title Windows 11 25H2+ Sysprep Pre-Flight, Cleanup and Generalize (Standalone v3.0.0)
-echo ============================================================================
-echo  Windows 11 25H2+ Sysprep Pre-Flight, Cleanup ^& Generalize (Standalone v3.0.0)
-echo  Track : Main Standalone - Windows 11 25H2 (26200), 26H2 (26300) ^& Newer
-echo ============================================================================
-echo.
-
-:: ============================================================================
-::  PHASE 2: NON-DESTRUCTIVE 1:1 PARITY PRE-FLIGHT CHECKS (CHECKS 1-6)
-:: ============================================================================
-call :RunPayload PreSysprep
-set "CHECK_EXIT=!errorlevel!"
-if "!CHECK_EXIT!" neq "0" (
-    popd >nul 2>&1
+    echo [ABORTED] Elevation declined or timed out. Right-click the script and
+    echo           select "Run as administrator" ^(or launch from an elevated prompt^).
     pause
-    exit /b !CHECK_EXIT!
+    exit /b 1
 )
-
-:: --- CHECK 7: Network Isolation Confirmation (Human Gate) ---
-echo.
-echo [CHECK 7/8] Network Isolation Confirmation
-echo ----------------------------------------------------------------------------
-echo  WARNING: Automated checks confirmed no active NIC or default gateway.
-echo           Before deleting the temporary WindowsStore AutoDownload override,
-echo           confirm Ethernet is unplugged and Wi-Fi is off so the Microsoft
-echo           Store cannot download an AppX update mid-Sysprep.
-echo ----------------------------------------------------------------------------
-choice /C YN /N /M "Is the network physically disconnected (Ethernet unplugged / Wi-Fi off)? [Y/N]: "
-if errorlevel 2 (
-    echo [ABORTED] Disconnect the network and re-run this script.
-    popd >nul 2>&1
+"%PS_EXE%" -NoProfile -ExecutionPolicy Bypass -Command "Set-StrictMode -Version 2.0; $sp = $env:SCRIPT_PATH; if ([string]::IsNullOrWhiteSpace($sp) -or -not (Test-Path -LiteralPath $sp) -or $sp.IndexOf([char]34) -ge 0) { exit 1 }; $a = @(); if ($env:FORCE_PS5 -eq '1') { $a += '/ForcePS5' }; if ($env:TOOLKIT_NO_LOG -eq '1') { $a += '/NoLog' }; if ($env:TOOLKIT_SKIP_WT_PROMPT -eq '1') { $a += '/NoWT' }; if ($env:TOOLKIT_ALLOW_SCROLL -eq '1') { $a += '/AllowScroll' }; $cmdExe = Join-Path ([Environment]::SystemDirectory) 'cmd.exe'; $q = [char]34; $inner = $q + $sp + $q; if ($a.Count -gt 0) { $inner += ' ' + ($a -join ' ') }; $argStr = '/c ' + $q + $inner + $q; Start-Process -FilePath $cmdExe -ArgumentList $argStr -WorkingDirectory ([Environment]::SystemDirectory) -Verb RunAs"
+if not "%ERRORLEVEL%"=="0" (
+    echo [ERROR] UAC elevation was cancelled, unavailable, or failed.
     pause
-    exit /b 7
+    exit /b 1
 )
-
-:: ============================================================================
-::  PHASE 3: CLEANUP TEMPORARY OVERRIDES, CACHES ^& OLD PANTHER LOGS
-:: ============================================================================
-echo.
-echo [CHECK 8/8] Cleaning up temporary Audit Mode policies, caches, and old logs...
-
-reg delete "HKLM\SOFTWARE\Policies\Microsoft\WindowsStore" /v AutoDownload /f >nul 2>&1
-if !errorlevel! equ 0 (
-    echo       - Removed HKLM\SOFTWARE\Policies\Microsoft\WindowsStore\AutoDownload
-) else (
-    echo       - WindowsStore\AutoDownload value already absent
-)
-
-reg delete "HKLM\SOFTWARE\Policies\Microsoft\Windows\CloudContent" /v DisableWindowsConsumerFeatures /f >nul 2>&1
-if !errorlevel! equ 0 (
-    echo       - Removed HKLM\SOFTWARE\Policies\Microsoft\Windows\CloudContent\DisableWindowsConsumerFeatures
-) else (
-    echo       - CloudContent\DisableWindowsConsumerFeatures value already absent
-)
-
-"%PS_EXE%" -NoProfile -ExecutionPolicy Bypass -Command ^
-  "Set-StrictMode -Version 2.0; Stop-Service -Name 'wuauserv','bits','InstallService','UsoSvc','WaaSMedicSvc' -Force -ErrorAction SilentlyContinue"
-
-if exist "%WINDIR%\SoftwareDistribution\Download" (
-    del /f /s /q "%WINDIR%\SoftwareDistribution\Download\*.*" >nul 2>&1
-    for /d %%p in ("%WINDIR%\SoftwareDistribution\Download\*") do rmdir "%%p" /s /q >nul 2>&1
-)
-
-:: Guard %TEMP% purge using resolved long paths so an 8.3 short %TEMP% never deletes the running script
-set "TEMP_LONG=%TEMP%"
-for %%I in ("%TEMP%") do set "TEMP_LONG=%%~fI"
-echo "!SCRIPT_DIR!" | findstr /i /c:"!TEMP_LONG!" >nul 2>&1
-if !errorlevel! neq 0 (
-    echo "!SCRIPT_DIR!" | findstr /i /c:"%TEMP%" >nul 2>&1
-)
-if !errorlevel! neq 0 (
-    del /f /s /q "%TEMP%\*.*" >nul 2>&1
-    for /d %%p in ("%TEMP%\*") do rmdir "%%p" /s /q >nul 2>&1
-) else (
-    echo       - Skipped user TEMP purge because script is running inside TEMP
-)
-
-del /f /s /q "%WINDIR%\Temp\*.*" >nul 2>&1
-for /d %%p in ("%WINDIR%\Temp\*") do rmdir "%%p" /s /q >nul 2>&1
-
-if exist "%SYSPREP_DIR%\Panther" (
-    del /f /s /q "%SYSPREP_DIR%\Panther\*.*" >nul 2>&1
-    for /d %%p in ("%SYSPREP_DIR%\Panther\*") do rmdir "%%p" /s /q >nul 2>&1
-)
-echo [PASS] Cleanup complete.
-
-:: ============================================================================
-::  PHASE 4: ANCHOR WORKING DIRECTORY, RUN SYSPREP ^& DECODE ANY ERRORS
-:: ============================================================================
-echo.
-echo [SYSPREP] Switching to "%SYSPREP_DIR%" and launching Sysprep...
-if not exist "%SYSPREP_DIR%\sysprep.exe" (
-    echo [ERROR] sysprep.exe not found at "%SYSPREP_DIR%\sysprep.exe".
-    popd >nul 2>&1
-    pause
-    exit /b 8
-)
-
-cd /d "%SYSPREP_DIR%"
-start "" /wait "%SYSPREP_DIR%\sysprep.exe" /generalize /oobe /shutdown
-set "SP_EXIT=!errorlevel!"
-
-set "HAS_ERR_LOG=0"
-if exist "%SYSPREP_DIR%\Panther\setuperr.log" (
-    for %%F in ("%SYSPREP_DIR%\Panther\setuperr.log") do if %%~zF gtr 0 set "HAS_ERR_LOG=1"
-)
-
-if "!SP_EXIT!" neq "0" set "HAS_ERR_LOG=1"
-
-if "!HAS_ERR_LOG!" equ "1" (
-    echo.
-    echo ============================================================================
-    echo  [CRITICAL ERROR] Sysprep failed or logged errors (exit code !SP_EXIT!).
-    echo  IMPORTANT: Do NOT re-run Sysprep on a failed image. Restore your VM
-    echo             snapshot or redeploy the base ISO after resolving the cause:
-    echo ============================================================================
-    call :RunPayload DecodeErrors
-    echo.
-    popd >nul 2>&1
-    pause
-    if "!SP_EXIT!" equ "0" exit /b 9
-    exit /b !SP_EXIT!
-)
-
-popd >nul 2>&1
 exit /b 0
 
-:RunPayload
-set "PS_ACTION=%~1"
-"%PS_EXE%" -NoProfile -ExecutionPolicy Bypass -Command "try { $c=[IO.File]::ReadAllText($env:SCRIPT_PATH); $b='::===PS_'+'PAYLOAD_BEGIN==='; $e='::===PS_'+'PAYLOAD_END==='; $i=$c.IndexOf($b); $j=$c.IndexOf($e); if ($i -lt 0 -or $j -le $i) { throw 'Embedded payload markers not found.' }; $code=$c.Substring($i+$b.Length,$j-$i-$b.Length); & ([scriptblock]::Create($code)) -Action $env:PS_ACTION } catch { Write-Host ('[ERROR] ' + $_.Exception.Message) -ForegroundColor Red; exit 1 }"
-exit /b !errorlevel!
+:ADMIN_OK
 
-::===PS_PAYLOAD_BEGIN===
-param(
-    [Parameter(Mandatory = $true)]
-    [ValidateSet('PreSysprep', 'DecodeErrors')]
-    [string]$Action
+:: 2. AUTO WINDOWS TERMINAL HANDOFF ($env:WT_SESSION, MAINTAINS ELEVATION)
+:: ----------------------------------------------------------------------------
+if defined WT_SESSION goto WT_CHECK_DONE
+if /I "%TOOLKIT_SKIP_WT_PROMPT%"=="1" goto WT_CHECK_DONE
+if /I "%TOOLKIT_NONINTERACTIVE%"=="1" goto WT_CHECK_DONE
+
+set "WT_EXE="
+if exist "%LOCALAPPDATA%\Microsoft\WindowsApps\wt.exe" set "WT_EXE=%LOCALAPPDATA%\Microsoft\WindowsApps\wt.exe"
+if not defined WT_EXE if exist "%PF64%\Windows Terminal\wt.exe" set "WT_EXE=%PF64%\Windows Terminal\wt.exe"
+if not defined WT_EXE goto WT_CHECK_DONE
+
+set "WT_TITLE=Windows 10/11 Sysprep Reseal Tool"
+"%PS_EXE%" -NoProfile -ExecutionPolicy Bypass -Command "Set-StrictMode -Version 2.0; $sp = $env:SCRIPT_PATH; $wt = $env:WT_EXE; $tt = $env:WT_TITLE; if ([string]::IsNullOrWhiteSpace($sp) -or -not (Test-Path -LiteralPath $sp) -or $sp -match '[;\x5E&|<>\x25!\x22]') { exit 2 }; $a = @('/NoWT'); if ($env:FORCE_PS5 -eq '1') { $a += '/ForcePS5' }; if ($env:TOOLKIT_NO_LOG -eq '1') { $a += '/NoLog' }; if ($env:TOOLKIT_ALLOW_SCROLL -eq '1') { $a += '/AllowScroll' }; $cmdExe = Join-Path ([Environment]::SystemDirectory) 'cmd.exe'; $q = [char]34; $argStr = '-w new new-tab --title ' + $q + $tt + $q + ' -- ' + $q + $cmdExe + $q + ' /d /c call ' + $q + $sp + $q + ' ' + ($a -join ' '); Start-Process -FilePath $wt -ArgumentList $argStr -WorkingDirectory ([Environment]::SystemDirectory)" >nul 2>&1
+if "%ERRORLEVEL%"=="0" exit /b 0
+echo [INFO] Unable to launch Windows Terminal; continuing in current console host.
+
+:WT_CHECK_DONE
+
+title Windows 10/11 Sysprep Reseal Tool
+"%PS_EXE%" -NoProfile -ExecutionPolicy Bypass -Command ^
+  "$global:TOOLKIT_EXIT_CODE=1;$p=$env:SCRIPT_PATH;$lines=[System.IO.File]::ReadAllLines($p,[System.Text.Encoding]::ASCII);$m='#'+'===PS1_START===';$idx=[Array]::IndexOf($lines,$m);if($idx -lt 0){Write-Error 'Embedded payload marker not found.';exit 99};$code=($lines[($idx+1)..($lines.Length-1)] -join [Environment]::NewLine);& ([ScriptBlock]::Create($code));exit $global:TOOLKIT_EXIT_CODE"
+set "PS_EXIT=%ERRORLEVEL%"
+if not "%PS_EXIT%"=="0" (
+    echo.
+    echo [WARN] Script exited with code %PS_EXIT%.
 )
+if exist "%TOOLKIT_PAUSED_FLAG%" (
+    del /f /q "%TOOLKIT_PAUSED_FLAG%" >nul 2>&1
+) else (
+    if /I not "%TOOLKIT_NONINTERACTIVE%"=="1" (
+        echo.
+        echo Press any key to close this window...
+        pause >nul
+    )
+)
+exit /b %PS_EXIT%
+#===PS1_START===
 
+if ($PSVersionTable.PSVersion.Major -lt 5) { Write-Host '[ERROR] PowerShell 5.1 or later is required.' -ForegroundColor Red; $global:TOOLKIT_EXIT_CODE = 1; return }
 Set-StrictMode -Version 2.0
+$ErrorActionPreference = 'Stop'
+$VerbosePreference = 'SilentlyContinue'
+$global:ProgressPreference = 'SilentlyContinue'
 
-function Get-SafeProperty {
-    param(
-        [Parameter(Mandatory = $false)] $InputObject,
-        [Parameter(Mandatory = $true)] [string]$PropertyName,
-        [Parameter(Mandatory = $false)] $DefaultValue = $null
-    )
-    if ($null -eq $InputObject) { return $DefaultValue }
-    $prop = $InputObject.PSObject.Properties[$PropertyName]
-    if ($null -ne $prop -and $null -ne $prop.Value) { return $prop.Value }
-    return $DefaultValue
+$ScriptPath = if (-not [string]::IsNullOrWhiteSpace($env:SCRIPT_PATH)) { $env:SCRIPT_PATH } elseif ($MyInvocation.MyCommand.Path) { $MyInvocation.MyCommand.Path } else { '' }
+$ScriptDir  = if (-not [string]::IsNullOrWhiteSpace($env:SCRIPT_DIR)) { $env:SCRIPT_DIR } elseif ($ScriptPath) { [System.IO.Path]::GetDirectoryName($ScriptPath) } else { (Get-Location).Path }
+if ($ScriptDir.Length -gt 3) { $ScriptDir = $ScriptDir.TrimEnd('\') }
+$CompDir    = Join-Path $ScriptDir 'components'
+
+foreach ($cFile in @(
+    'Common-Helpers.ps1',
+    'Write-ToolkitLog.ps1',
+    'Repair-ConsoleProgress.ps1',
+    'Check-OsAndAuditState.ps1',
+    'Check-AutopilotReadiness.ps1',
+    'Check-OfflineNetwork.ps1',
+    'Check-BitLocker.ps1',
+    'Check-AppxParity.ps1',
+    'Lock-StorePolicy.ps1',
+    'Decode-SysprepErrors.ps1'
+)) {
+    $cPath = Join-Path $CompDir $cFile
+    if (-not (Test-Path -LiteralPath $cPath)) {
+        Write-Host ('[ERROR] Missing required component: ' + $cPath) -ForegroundColor Red
+        $global:TOOLKIT_EXIT_CODE = 1
+        return
+    }
+    . $cPath
 }
 
-function Write-GateStatus {
-    param(
-        [Parameter(Mandatory = $true)] [ValidateSet('PASS', 'WARN', 'BLOCKED', 'INFO', 'ERROR')] [string]$Level,
-        [Parameter(Mandatory = $true)] [string]$Message
-    )
-    $color = switch ($Level) {
-        'PASS'    { 'Green' }
-        'WARN'    { 'Yellow' }
-        'BLOCKED' { 'Red' }
-        'ERROR'   { 'Red' }
-        'INFO'    { 'Gray' }
-    }
-    Write-Host ('[' + $Level + '] ' + $Message) -ForegroundColor $color
-}
-
-if ($Action -eq 'DecodeErrors') {
-    $nativeSysprepDir = Join-Path $env:WINDIR 'System32\Sysprep'
-    $candidateLogs = @(
-        (Join-Path $nativeSysprepDir 'Panther\setuperr.log'),
-        (Join-Path $env:WINDIR 'Panther\setuperr.log'),
-        (Join-Path $env:WINDIR 'Panther\UnattendGC\setuperr.log')
-    )
-    $errLog = $null
-    foreach ($candidate in $candidateLogs) {
-        if (Test-Path $candidate) { $errLog = $candidate; break }
-    }
-    if ($null -eq $errLog) {
-        Write-Host ('  setuperr.log was not found in ' + ($candidateLogs -join ', ') + '.') -ForegroundColor Yellow
-        exit 0
-    }
-    $lines = @(Get-Content -Path $errLog -Tail 20 -ErrorAction SilentlyContinue)
-    $raw = $lines -join "`n"
-    Write-Host ('--- Recent setuperr.log Entries (' + $errLog + ') ---') -ForegroundColor Yellow
-    foreach ($line in $lines) { Write-Host ('  ' + $line) -ForegroundColor Gray }
-    Write-Host ''
-    Write-Host '--- Automated HRESULT Error Diagnosis ---' -ForegroundColor Cyan
-    $matchedAny = $false
-    if ($raw -match '0x80073cf2|0x3cf2|not provisioned for all users') {
-        $matchedAny = $true
-        Write-Host '  [0x80073cf2 - AppX Package Provisioning Mismatch (KB2769827)]' -ForegroundColor Red
-        Write-Host '  FIX: Remove-AppxPackage -AllUsers -Package "<PackageFullName>"' -ForegroundColor Cyan
-    }
-    if ($raw -match '0x80310039|BdeSysprep') {
-        $matchedAny = $true
-        Write-Host '  [0x80310039 - BitLocker / Automatic Device Encryption Active]' -ForegroundColor Red
-        Write-Host ('  FIX: Run manage-bde -off ' + $env:SystemDrive + ' and verify 0.0% Fully Decrypted via manage-bde -status.') -ForegroundColor Yellow
-    }
-    if ($raw -match '0x80070005') {
-        $matchedAny = $true
-        Write-Host '  [0x80070005 - Access Denied]' -ForegroundColor Red
-        Write-Host '  FIX: Remove third-party AV/EDR agents and run interactively as local Administrator.' -ForegroundColor Yellow
-    }
-    if ($raw -match '0x80070020') {
-        $matchedAny = $true
-        Write-Host '  [0x80070020 - File In Use / Sharing Violation]' -ForegroundColor Red
-        Write-Host '  FIX: Reboot into Audit Mode offline and run Run-Sysprep.cmd immediately at login.' -ForegroundColor Yellow
-    }
-    if ($raw -match 'Rearm|0xc004d307') {
-        $matchedAny = $true
-        Write-Host '  [0xC004D307 - Activation Rearm / Generalize Limit (1,001 max on Win 11)]' -ForegroundColor Red
-        Write-Host '  FIX: Rebuild the reference image from a clean Windows 11 ISO.' -ForegroundColor Yellow
-    }
-    if ($raw -match '0x80070002|Validate_Upgrade') {
-        $matchedAny = $true
-        Write-Host '  [0x80070002 - Missing Component or Invalid OS State]' -ForegroundColor Red
-        Write-Host '  FIX: Inspect setupact.log before the error timestamp and rebuild from clean ISO.' -ForegroundColor Yellow
-    }
-    if (-not $matchedAny) {
-        Write-Host ('  Review setuperr.log above and ' + (Join-Path $nativeSysprepDir 'Panther\setupact.log') + '.') -ForegroundColor Yellow
-    }
-    exit 0
-}
-
-# PreSysprep Mode
-$cv = Get-ItemProperty -Path 'HKLM:\SOFTWARE\Microsoft\Windows NT\CurrentVersion' -ErrorAction SilentlyContinue
-$os = $null
-try { $os = Get-CimInstance -ClassName Win32_OperatingSystem -ErrorAction Stop } catch { $os = $null }
-$caption = [string](Get-SafeProperty -InputObject $os -PropertyName 'Caption' -DefaultValue '')
-if ([string]::IsNullOrWhiteSpace($caption)) { $caption = [string](Get-SafeProperty -InputObject $cv -PropertyName 'ProductName' -DefaultValue 'Microsoft Windows 11') }
-$editionId = [string](Get-SafeProperty -InputObject $cv -PropertyName 'EditionID' -DefaultValue 'Unknown')
-$displayVer = [string](Get-SafeProperty -InputObject $cv -PropertyName 'DisplayVersion' -DefaultValue '')
-$cimBuild = [string](Get-SafeProperty -InputObject $os -PropertyName 'BuildNumber' -DefaultValue ([string][System.Environment]::OSVersion.Version.Build))
-$buildStr = [string](Get-SafeProperty -InputObject $cv -PropertyName 'CurrentBuildNumber' -DefaultValue $cimBuild)
-$buildInt = 0
-if (-not [int]::TryParse($buildStr, [ref]$buildInt)) { $buildInt = [System.Environment]::OSVersion.Version.Build }
-$featureVersion = if (-not [string]::IsNullOrWhiteSpace($displayVer)) { $displayVer } else { 'Build-' + $buildInt }
-$arch = [string](Get-SafeProperty -InputObject $os -PropertyName 'OSArchitecture' -DefaultValue $env:PROCESSOR_ARCHITECTURE)
-$sysDrive = $env:SystemDrive
-
-# CHECK 1: OS Build (25H2+), Edition, Interactive Admin, AD/Entra ID, Audit Mode & Profiles
-Write-Host '[CHECK 1/8] Verifying Windows 11 25H2+, interactive Admin, Workgroup/Entra ID, Audit Mode & Profiles...'
-Write-Host ('      - Detected OS      : ' + $caption + ' (' + $featureVersion + ', Build ' + $buildInt + ', ' + $arch + ')')
-Write-Host ('      - EditionID        : ' + $editionId)
-
-if ($buildInt -lt 26200) {
-    Write-GateStatus -Level 'BLOCKED' -Message ('Build ' + $buildInt + ' (' + $featureVersion + ') is Windows 11 24H2 or older.')
-    Write-Host '          REMEDIATION : Run scripts\compatibility\Run-Sysprep-24H2-And-Older.cmd instead.' -ForegroundColor Yellow
-    exit 3
-}
-if (Test-Path 'HKLM:\SYSTEM\Setup\Upgrade') {
-    Write-GateStatus -Level 'WARN' -Message 'In-place OS upgrade marker detected (HKLM\SYSTEM\Setup\Upgrade). Clean ISO is recommended.'
-}
-if ($editionId -match 'Home|Core') {
-    Write-GateStatus -Level 'WARN' -Message ('Windows 11 Home/Core edition detected (' + $editionId + '). Autopilot & Store GPO unsupported.')
-    $reply = Read-Host '       Continue non-Autopilot Home Sysprep workflow? [Y/N]'
-    if ($reply -notmatch '^[Yy]$') {
-        Write-GateStatus -Level 'BLOCKED' -Message 'Operator aborted on Windows Home/Core edition.'
-        exit 3
-    }
-}
-
-$currentUser = [Security.Principal.WindowsIdentity]::GetCurrent().Name
-if ($currentUser -match '^NT AUTHORITY\\SYSTEM$') {
-    Write-GateStatus -Level 'BLOCKED' -Message 'Running as NT AUTHORITY\SYSTEM. Breaks XAML/AppX registration on Windows 11 25H2+.'
-    exit 1
-}
-
-$isDomainJoined = $false
+$exitCode      = 1
+$skipExitPause = $false
 try {
-    $cs = Get-CimInstance -ClassName Win32_ComputerSystem -ErrorAction Stop
-    $isDomainJoined = [bool](Get-SafeProperty -InputObject $cs -PropertyName 'PartOfDomain' -DefaultValue $false)
-} catch {
-    $gpHist = Get-ItemProperty -Path 'HKLM:\SOFTWARE\Microsoft\Windows\CurrentVersion\Group Policy\History' -ErrorAction SilentlyContinue
-    if (-not [string]::IsNullOrWhiteSpace([string](Get-SafeProperty -InputObject $gpHist -PropertyName 'MachineDomain' -DefaultValue ''))) { $isDomainJoined = $true }
-}
-if ($isDomainJoined) {
-    Write-GateStatus -Level 'BLOCKED' -Message 'Machine is joined to an Active Directory domain. Disjoin to Workgroup and reboot.'
-    exit 4
-}
+    Enter-RepairSessionGuards
+    $env:LOG_FILE = Initialize-ToolkitLog -PreferredDir $ScriptDir -Prefix 'RunSysprep'
 
-$entraChecked = $false
-try {
-    $dsregExe = Join-Path $env:WINDIR 'System32\dsregcmd.exe'
-    if (Test-Path $dsregExe) {
-        $dsOut = (& $dsregExe /status 2>&1) | Out-String
-        $entraChecked = $true
-        if ($dsOut -match 'AzureAdJoined\s*:\s*YES') {
-            Write-GateStatus -Level 'BLOCKED' -Message 'Device is joined to Microsoft Entra ID (AzureAdJoined : YES).'
-            exit 4
-        }
-        if ($dsOut -match 'WorkplaceJoined\s*:\s*YES') {
-            Write-GateStatus -Level 'WARN' -Message 'WorkplaceJoined : YES detected. Disconnect work/school accounts before generalizing.'
-        }
+    Write-ToolkitLog '============================================================================' 'Cyan'
+    Write-ToolkitLog '  Windows 10 & 11 Sysprep & Autopilot Pre-Provisioning Reseal Tool (v3.1.0)' 'Cyan'
+    Write-ToolkitLog '  (Verified Against Microsoft Learn Autopilot, Intune & Sysprep Docs)' 'DarkCyan'
+    Write-ToolkitLog '============================================================================' 'Cyan'
+
+    $hardBlockers = 0
+
+    # Check 1/6: Audit Mode + OS Eligibility + Workgroup + Zero Entra ID / Intune MDM
+    Update-RepairProgressBar -Stage 'Check 1/6' -Operation 'Checking Audit Mode, OS eligibility, Domain, Entra ID & Intune MDM' -Percent 15 -ActivityPrefix 'Sysprep'
+    $osState = Get-OsAndAuditState
+    $enr     = Get-EntraAndMdmEnrollmentState
+    Write-ToolkitLog ('[INFO] OS         : ' + $osState.Caption + ' (' + $osState.OsFamily + ' ' + $osState.DisplayVersion + ', Build ' + $osState.BuildNumber + ', Edition=' + $osState.EditionID + ', ' + $osState.Architecture + ')') 'White'
+    Write-ToolkitLog ('[INFO] ImageState : ' + $osState.ImageState + ' | AuditBoot=' + $osState.AuditBoot + ' | GeneralizationState=' + $osState.GeneralizationState + ' | CleanupState=' + $osState.CleanupState) 'White'
+    Write-ToolkitLog ('[INFO] PowerShell : ' + $PSVersionTable.PSVersion.ToString() + ' (' + $PSVersionTable.PSEdition + ')') 'DarkCyan'
+    if (-not [string]::IsNullOrWhiteSpace($env:LOG_FILE)) {
+        Write-ToolkitLog ('[INFO] Log File   : ' + $env:LOG_FILE) 'DarkCyan'
     }
-} catch { $entraChecked = $false }
-if (-not $entraChecked -and (Test-Path 'HKLM:\SYSTEM\CurrentControlSet\Control\CloudDomainJoin\JoinInfo')) {
-    if (@(Get-ChildItem -Path 'HKLM:\SYSTEM\CurrentControlSet\Control\CloudDomainJoin\JoinInfo' -ErrorAction SilentlyContinue).Count -gt 0) {
-        Write-GateStatus -Level 'BLOCKED' -Message 'Microsoft Entra ID join metadata detected in CloudDomainJoin\JoinInfo.'
-        exit 4
+
+    if ($osState.BuildNumber -lt 10240) {
+        $hardBlockers++
+        Write-ToolkitLog ('[BLOCKER] Unsupported Windows build (' + $osState.BuildNumber + '). Windows 10 (1507 / Build 10240) or Windows 11 (21H2-26H2+) is required.') 'Red'
     }
-}
-
-$auditProp = Get-ItemProperty -Path 'HKLM:\SYSTEM\Setup\Status' -ErrorAction SilentlyContinue
-$auditBoot = Get-SafeProperty -InputObject $auditProp -PropertyName 'AuditBoot' -DefaultValue $null
-$imgProp = Get-ItemProperty -Path 'HKLM:\SOFTWARE\Microsoft\Windows\CurrentVersion\Setup\State' -ErrorAction SilentlyContinue
-$imgState = [string](Get-SafeProperty -InputObject $imgProp -PropertyName 'ImageState' -DefaultValue '')
-if ($imgState -eq 'IMAGE_STATE_COMPLETE' -or ($auditBoot -ne 1 -and $imgState -notmatch 'AUDIT')) {
-    Write-GateStatus -Level 'BLOCKED' -Message ('System is NOT in Audit Mode (AuditBoot=' + $auditBoot + ', ImageState=' + $imgState + ').')
-    exit 4
-}
-
-$spStat = Get-ItemProperty -Path 'HKLM:\SYSTEM\Setup\Status\SysprepStatus' -ErrorAction SilentlyContinue
-$cleanupState = Get-SafeProperty -InputObject $spStat -PropertyName 'CleanupState' -DefaultValue $null
-$genState = Get-SafeProperty -InputObject $spStat -PropertyName 'GeneralizationState' -DefaultValue $null
-if ($null -ne $cleanupState -and $cleanupState -ne 2) {
-    Write-GateStatus -Level 'BLOCKED' -Message ('Prior incomplete Sysprep detected (CleanupState=' + $cleanupState + ', expected 2). Restore clean VM snapshot.')
-    exit 4
-}
-if ($null -ne $genState -and $genState -ne 7) {
-    Write-GateStatus -Level 'BLOCKED' -Message ('Incomplete Sysprep GeneralizationState detected (GeneralizationState=' + $genState + ', expected 7). Restore clean VM snapshot.')
-    exit 4
-}
-
-$usersPath = Join-Path $sysDrive 'Users'
-$standardFolders = @('Administrator', 'Default', 'Default User', 'Public', 'All Users')
-$stray = @(Get-ChildItem -Path $usersPath -Directory -ErrorAction SilentlyContinue | Where-Object { $_.Name -notin $standardFolders })
-if ($stray.Count -gt 0) {
-    Write-GateStatus -Level 'WARN' -Message ('Extra user profile folders in ' + $usersPath + ': ' + ((@($stray | ForEach-Object { $_.Name })) -join ', '))
-}
-Write-GateStatus -Level 'PASS' -Message ('Interactive Admin, Workgroup, Audit Mode, and Sysprep health verified (AuditBoot=' + $auditBoot + ', ImageState=' + $imgState + ').')
-
-# CHECK 2: Offline Network Isolation
-Write-Host '[CHECK 2/8] Verifying network is physically disconnected (NO INTERNET / NO ROUTED IP)...'
-$localSwitchPattern = 'vEthernet|Hyper-V Virtual Ethernet|WSL|Loopback|VirtualBox Host-Only|VMware Network Adapter VMnet'
-$activeBlockers = New-Object System.Collections.Generic.List[string]
-$allAdapters = @()
-try { $allAdapters = @(Get-NetAdapter -ErrorAction Stop) } catch { $allAdapters = @() }
-$adapterByIndex = @{}
-foreach ($adapter in $allAdapters) {
-    $idx = Get-SafeProperty -InputObject $adapter -PropertyName 'ifIndex' -DefaultValue $null
-    if ($null -eq $idx) { $idx = Get-SafeProperty -InputObject $adapter -PropertyName 'InterfaceIndex' -DefaultValue $null }
-    if ($null -ne $idx) { $adapterByIndex[[int]$idx] = $adapter }
-}
-try {
-    foreach ($nic in @(Get-NetAdapter -Physical -ErrorAction Stop | Where-Object { $_.Status -eq 'Up' })) {
-        $activeBlockers.Add('Physical NIC Up: ' + $nic.Name)
+    if ($osState.IsLocalSystem) {
+        $hardBlockers++
+        Write-ToolkitLog '[BLOCKER] Running under NT AUTHORITY\SYSTEM. Log into the interactive Audit Mode Administrator desktop.' 'Red'
     }
-} catch { }
-$checkedRoutes = $false
-try {
-    $routes = @(
-        Get-NetRoute -ErrorAction Stop | Where-Object {
-            ($_.DestinationPrefix -eq '0.0.0.0/0' -or $_.DestinationPrefix -eq '::/0') -and
-            $_.NextHop -ne '0.0.0.0' -and $_.NextHop -ne '::'
+    if (-not (Test-IsInAuditMode -OsState $osState)) {
+        $hardBlockers++
+        Write-ToolkitLog '[BLOCKER] PC is NOT in Windows Audit Mode. Running Sysprep on a live PC is blocked for safety.' 'Red'
+    } else {
+        Write-ToolkitLog '[PASS] Windows Audit Mode confirmed.' 'Green'
+    }
+    if ($osState.CleanupState -ge 0 -and $osState.CleanupState -ne 2) {
+        $hardBlockers++
+        Write-ToolkitLog ('[BLOCKER] Incomplete prior Sysprep detected (CleanupState=' + $osState.CleanupState + ', expected 2). Rebuild from a clean ISO.') 'Red'
+    }
+    if ($osState.IsUpgradedOs -and $osState.BuildNumber -lt 14393) {
+        $hardBlockers++
+        Write-ToolkitLog ('[BLOCKER] In-place upgraded OS detected on Build ' + $osState.BuildNumber + '. Sysprep is unsupported before Windows 10 1607 (14393).') 'Red'
+    } elseif ($osState.IsUpgradedOs) {
+        Write-ToolkitLog '[WARN] In-place upgraded OS detected (HKLM\SYSTEM\Setup\Upgrade). Clean ISO is recommended by Microsoft Learn.' 'Yellow'
+    }
+    if ($osState.PartOfDomain -or $enr.DomainJoined) {
+        $hardBlockers++
+        Write-ToolkitLog '[BLOCKER] Machine is Active Directory domain-joined. Unjoin domain before Sysprep.' 'Red'
+    }
+    if ($enr.AzureAdJoined -or $enr.MdmEnrolled) {
+        $hardBlockers++
+        Write-ToolkitLog ('[BLOCKER] Machine is Entra ID joined (' + $enr.AzureAdJoined + ') or Intune/MDM enrolled (' + ($enr.MdmProviders -join ', ') + ').') 'Red'
+        Write-ToolkitLog '          Per Microsoft Learn, Sysprep does NOT strip MDM/Entra IDs and breaks Autopilot.' 'Red'
+    }
+    if (-not $osState.PartOfDomain -and -not $enr.DomainJoined -and -not $enr.AzureAdJoined -and -not $enr.MdmEnrolled) {
+        Write-ToolkitLog '[PASS] Clean Workgroup state (zero AD, Entra ID, or Intune MDM enrollment).' 'Green'
+    }
+
+    # Check 2/6: Pending Reboots, Active Servicing Locks & System Drive Disk Space
+    Update-RepairProgressBar -Stage 'Check 2/6' -Operation 'Checking pending reboots, active servicing locks & disk space' -Percent 30 -ActivityPrefix 'Sysprep'
+    $servState = Get-PendingRebootAndServicingState
+    if ($servState.FreeSpaceGb -ge 0 -and $servState.FreeSpaceGb -lt 5.0) {
+        $hardBlockers++
+        Write-ToolkitLog ('[BLOCKER] Low disk space on ' + $servState.SystemDrive + ' (' + $servState.FreeSpaceGb + ' GB free; minimum 5.0 GB required).') 'Red'
+    } else {
+        Write-ToolkitLog ('[PASS] System drive ' + $servState.SystemDrive + ' free space: ' + $servState.FreeSpaceGb + ' GB.') 'Green'
+    }
+    if ($servState.RebootPending) {
+        $hardBlockers++
+        Write-ToolkitLog ('[BLOCKER] Pending reboot detected (CBS=' + $servState.PendingCbs + ', WU=' + $servState.PendingWu + ', pending.xml=' + $servState.PendingXml + ').') 'Red'
+        Write-ToolkitLog '          Reboot once in Audit Mode to finish installing updates/drivers, then re-run Run-Sysprep.cmd.' 'Yellow'
+    } elseif (@($servState.ActiveLocks).Count -gt 0) {
+        $hardBlockers++
+        Write-ToolkitLog ('[BLOCKER] Active servicing process running: ' + ($servState.ActiveLocks -join ', ') + '. Wait for completion.') 'Red'
+    } else {
+        Write-ToolkitLog '[PASS] Zero pending CBS/WU/pending.xml reboots and zero active DISM/TiWorker locks.' 'Green'
+    }
+    if ($servState.HasPendingFileRename) {
+        Write-ToolkitLog '[WARN] Non-empty PendingFileRenameOperations detected. Consider rebooting once in Audit Mode so staged files commit.' 'Yellow'
+    }
+
+    # Check 3/6: 3-Tier Locale-Independent BitLocker / Device Encryption Gate
+    Update-RepairProgressBar -Stage 'Check 3/6' -Operation 'Checking BitLocker decryption status on fixed volumes' -Percent 45 -ActivityPrefix 'Sysprep'
+    $blState = Get-FixedVolumeBitLockerState
+    if (-not $blState.AllDecrypted) {
+        $hardBlockers++
+        Write-ToolkitLog ('[BLOCKER] BitLocker / Device Encryption is active (' + ($blState.EncryptedVolumes -join '; ') + '; causes Sysprep 0x80310039). Run: manage-bde -off ' + (Get-SystemDriveRoot)) 'Red'
+    } else {
+        Write-ToolkitLog ('[PASS] All fixed volumes decrypted (' + $blState.TierUsed + ').') 'Green'
+    }
+
+    # Check 4/6: Autopilot Pre-Provisioning, Intune Cleanliness, UEFI/TPM, Third-Party AV & AC Power
+    Update-RepairProgressBar -Stage 'Check 4/6' -Operation 'Auditing Autopilot Pre-Provisioning & Intune cleanliness' -Percent 65 -ActivityPrefix 'Sysprep'
+    $ap = Get-AutopilotPreProvisionReadiness -EditionID $osState.EditionID
+    if ($ap.EditionSupported) {
+        Write-ToolkitLog ('[PASS] Edition (' + $osState.EditionID + ') is supported for Autopilot Pre-provisioning & Intune.') 'Green'
+    } else {
+        Write-ToolkitLog ('[WARN] Edition (' + $osState.EditionID + ') is NOT supported for Autopilot Pre-provisioning (Pro/Enterprise/Education required).') 'Yellow'
+    }
+    if ($ap.TpmPresent -and $ap.TpmReady -and $ap.Tpm20) {
+        Write-ToolkitLog ('[PASS] TPM 2.0 ready for Autopilot attestation (Spec=' + $ap.TpmSpecVersion + ').') 'Green'
+    } else {
+        Write-ToolkitLog ('[WARN] TPM check: Present=' + $ap.TpmPresent + ', Ready=' + $ap.TpmReady + ', Spec=' + $ap.TpmSpecVersion + ' (TPM 2.0 required for Autopilot Pre-provisioning).') 'Yellow'
+    }
+    if ($ap.FirmwareType -eq 'UEFI' -and $ap.SecureBootEnabled -and $ap.Has2023Cert) {
+        Write-ToolkitLog ('[PASS] UEFI Secure Boot enabled with Windows UEFI CA 2023 (Status=' + $ap.Uefi2023Status + ').') 'Green'
+    } else {
+        Write-ToolkitLog ('[WARN] Firmware/Secure Boot: Type=' + $ap.FirmwareType + ', SecureBoot=' + $ap.SecureBootEnabled + ', CA2023=' + $ap.Has2023Cert + ', Status=' + $ap.Uefi2023Status) 'Yellow'
+    }
+    if (@($ap.ExtraLocalUsers).Count -gt 0 -or @($ap.StrayProfiles).Count -gt 0) {
+        if (@($ap.ExtraLocalUsers).Count -gt 0) {
+            Write-ToolkitLog ('[WARN] Extra local user account(s) detected: ' + ($ap.ExtraLocalUsers -join ', ') + ' (remove before sealing for cleanest OOBE).') 'Yellow'
         }
-    )
-    $checkedRoutes = $true
-    foreach ($route in $routes) {
-        $ifIdx = [int](Get-SafeProperty -InputObject $route -PropertyName 'InterfaceIndex' -DefaultValue -1)
-        $alias = [string](Get-SafeProperty -InputObject $route -PropertyName 'InterfaceAlias' -DefaultValue '')
-        $desc = ''
-        $isUp = $true
-        if ($adapterByIndex.ContainsKey($ifIdx)) {
-            $ad = $adapterByIndex[$ifIdx]
-            $alias = [string]$ad.Name
-            $desc = [string](Get-SafeProperty -InputObject $ad -PropertyName 'InterfaceDescription' -DefaultValue '')
-            $isUp = ($ad.Status -eq 'Up')
+        if (@($ap.StrayProfiles).Count -gt 0) {
+            Write-ToolkitLog ('[WARN] Extra profile folder(s) under Users: ' + ($ap.StrayProfiles -join ', ')) 'Yellow'
         }
-        if (-not $isUp) { continue }
-        if (($alias -match $localSwitchPattern -or $desc -match $localSwitchPattern) -and $route.NextHop -match '^(127\.|169\.254\.|fe80:)') { continue }
-        $activeBlockers.Add('Routed Gateway (' + $route.DestinationPrefix + ' -> ' + $route.NextHop + ') via ' + $alias)
+    } else {
+        Write-ToolkitLog '[PASS] Zero extra local user accounts or stray user profile folders.' 'Green'
     }
-} catch { $checkedRoutes = $false }
-$checkedCim = $false
-if (-not $checkedRoutes) {
-    try {
-        $cimConfigs = @(Get-CimInstance -ClassName Win32_NetworkAdapterConfiguration -Filter 'IPEnabled = True' -ErrorAction Stop | Where-Object { $null -ne $_.DefaultIPGateway -and @($_.DefaultIPGateway).Count -gt 0 })
-        $checkedCim = $true
-        foreach ($cfg in $cimConfigs) { $activeBlockers.Add('Default IP Gateway (' + (@($cfg.DefaultIPGateway) -join ', ') + ') via ' + $cfg.Description) }
-    } catch { $checkedCim = $false }
-}
-if (-not $checkedRoutes -and -not $checkedCim) {
-    try {
-        foreach ($ni in @([System.Net.NetworkInformation.NetworkInterface]::GetAllNetworkInterfaces())) {
-            if ($ni.OperationalStatus -ne [System.Net.NetworkInformation.OperationalStatus]::Up) { continue }
-            if ($ni.NetworkInterfaceType -eq [System.Net.NetworkInformation.NetworkInterfaceType]::Loopback -or
-                $ni.NetworkInterfaceType -eq [System.Net.NetworkInformation.NetworkInterfaceType]::Tunnel) { continue }
-            $gws = @($ni.GetIPProperties().GatewayAddresses | ForEach-Object { $_.Address.ToString() } | Where-Object { $_ -ne '0.0.0.0' -and $_ -ne '::' })
-            if ($gws.Count -gt 0) {
-                if (($ni.Name -match $localSwitchPattern -or $ni.Description -match $localSwitchPattern) -and
-                    (@($gws | Where-Object { $_ -notmatch '^(127\.|169\.254\.|fe80:)' }).Count -eq 0)) { continue }
-                $activeBlockers.Add('Active Gateway (' + ($gws -join ', ') + ') via ' + $ni.Name)
+    if (@($ap.PolicyWarnings).Count -gt 0) {
+        foreach ($pw in $ap.PolicyWarnings) { Write-ToolkitLog ('[WARN] Policy tattoo: ' + $pw) 'Yellow' }
+    } else {
+        Write-ToolkitLog '[PASS] Zero conflicting WSUS/WindowsUpdate/Telemetry policy tattoos detected.' 'Green'
+    }
+    if (@($ap.ThirdPartyAv).Count -gt 0) {
+        Write-ToolkitLog ('[WARN] Third-party AV/EDR detected: ' + ($ap.ThirdPartyAv -join ', ') + ' (blocked for Mode [2] /generalize to prevent cloned agent UUIDs).') 'Yellow'
+    } else {
+        Write-ToolkitLog '[PASS] Zero third-party AV/EDR agents detected.' 'Green'
+    }
+    Write-ToolkitLog ('[INFO] WinRE Enabled: ' + $ap.WinReEnabled + ' | Offline Autopilot JSON Present: ' + $ap.HasAutopilotJson) 'DarkCyan'
+
+    # Check 5/6: Build-Aware Store Appx Provisioning Parity (Blocker ONLY for Mode [2] /generalize; safe for Mode [1] /oobe)
+    Update-RepairProgressBar -Stage 'Check 5/6' -Operation 'Checking Store Appx provisioning parity' -Percent 80 -ActivityPrefix 'Sysprep'
+    $appxState  = Get-AppxProvisioningState -BuildNumber $osState.BuildNumber
+    $mismatches = @($appxState.Mismatches)
+    if (-not $appxState.QuerySucceeded) {
+        Write-ToolkitLog ('[WARN] Unable to verify Store Appx provisioning parity (' + $appxState.ErrorMessage + ').') 'Yellow'
+        Write-ToolkitLog '       Mode [1] (/oobe /shutdown) is SAFE; Mode [2] (/generalize) is blocked until parity can be verified.' 'Yellow'
+    } elseif ($mismatches.Count -gt 0) {
+        Write-ToolkitLog ('[WARN] Found ' + $mismatches.Count + ' Store Appx mismatch(es):') 'Yellow'
+        foreach ($m in ($mismatches | Select-Object -First 15)) { Write-ToolkitLog ('       - ' + $m) 'Yellow' }
+        Write-ToolkitLog '       Mode [1] (/oobe /shutdown) is SAFE; Mode [2] (/generalize) is blocked until resolved.' 'Yellow'
+    } else {
+        Write-ToolkitLog '[PASS] Appx provisioning parity verified (both /oobe and /generalize are clean).' 'Green'
+    }
+
+    # Check 5b: AC Power check before Sysprep
+    $bats = @(Get-CimInstance -ClassName 'Win32_Battery' -ErrorAction SilentlyContinue)
+    $batStates = @($bats | ForEach-Object { Get-SafeProperty -InputObject $_ -PropertyName 'BatteryStatus' -DefaultValue $null } | Where-Object { $null -ne $_ })
+    $hasAc    = @($batStates | Where-Object { $_ -in @(2, 6, 7, 8, 9) }).Count -gt 0
+    $hasDisch = @($batStates | Where-Object { $_ -in @(1, 4, 5) }).Count -gt 0
+    if ($batStates.Count -gt 0 -and $hasDisch -and -not $hasAc) {
+        Write-ToolkitLog '[WARN] Device is running on BATTERY power. Connect AC power before running Sysprep!' 'Yellow'
+    }
+
+    # Check 6/6: Network Status
+    Update-RepairProgressBar -Stage 'Check 6/6' -Operation 'Checking network state' -Percent 90 -ActivityPrefix 'Sysprep'
+    $netState = Test-OfflineNetworkState
+    if (-not $netState.IsOffline) {
+        Write-ToolkitLog ('[INFO] Network is currently ONLINE (' + ($netState.ActiveAdapters -join ', ') + '; disconnecting before Sysprep is optional for Mode [1] /oobe, strongly recommended for Mode [2] /generalize).') 'DarkCyan'
+    } else {
+        Write-ToolkitLog ('[PASS] Network is offline (' + $netState.TierUsed + ').') 'Green'
+    }
+
+    if ($hardBlockers -gt 0) {
+        Set-RepairTaskbarProgress -State 2 -Percent 100
+        Write-ToolkitLog '' 'White'
+        Write-ToolkitLog ('[ABORTED] ' + $hardBlockers + ' hard blocker(s) detected. Resolve them before running Sysprep.') 'Red'
+        $exitCode = 2
+    } elseif ($env:TOOLKIT_NONINTERACTIVE -eq '1') {
+        Write-ToolkitLog '[INFO] Non-interactive mode: all hard pre-flight checks passed; skipping interactive sysprep.exe launch.' 'Cyan'
+        Set-RepairTaskbarProgress -State 1 -Percent 100
+        $exitCode = 0
+    } else {
+        Write-Host ''
+        Write-Host 'Select Sysprep Reseal Mode (Microsoft Learn Verified):' -ForegroundColor Cyan
+        Write-Host '  [1] Reseal to OOBE ONLY  (/oobe /shutdown)            [RECOMMENDED for this PC -> Autopilot Pre-Provisioning]' -ForegroundColor Green
+        Write-Host '      Keeps installed updates & drivers intact, avoids 0x80073cf2, boots straight to OOBE (press Win x5 to pre-provision).' -ForegroundColor Gray
+        Write-Host '  [2] Generalize + OOBE    (/generalize /oobe /shutdown) [ONLY for golden image capture to OTHER hardware]' -ForegroundColor Yellow
+        Write-Host '      Strips SID & PnP device instances; requires zero Store Appx mismatches and zero third-party AV/EDR.' -ForegroundColor Gray
+        Write-Host '  [C] Cancel (make no changes)' -ForegroundColor White
+        Write-Host ''
+        $rawSel  = Read-Host 'Enter choice [1 / 2 / C]'
+        $modeSel = if ($null -eq $rawSel) { 'C' } else { ([string]$rawSel).Trim() }
+
+        $sysprepArgs   = ''
+        $modeLabel     = ''
+        $isGeneralize  = $false
+
+        if ($modeSel -eq '1') {
+            $sysprepArgs = '/oobe /shutdown'
+            $modeLabel   = 'Reseal to OOBE ONLY (/oobe /shutdown)'
+        } elseif ($modeSel -eq '2') {
+            $genBlocks = 0
+            if (-not $appxState.QuerySucceeded) {
+                $genBlocks++
+                Write-ToolkitLog ('[BLOCKED] Mode [2] (/generalize) blocked because Store Appx parity could not be verified (' + $appxState.ErrorMessage + ').') 'Red'
             }
-        }
-    } catch { }
-}
-if ($activeBlockers.Count -gt 0) {
-    Write-GateStatus -Level 'BLOCKED' -Message 'Active network connection or routed gateway detected! Disconnect before Sysprep.'
-    foreach ($item in @($activeBlockers | Select-Object -Unique)) { Write-Host ('          - ' + $item) -ForegroundColor Yellow }
-    exit 7
-}
-Write-GateStatus -Level 'PASS' -Message 'Network is disconnected (no active physical NIC or routed default gateway).'
-
-# CHECK 3: BitLocker 3-Tier Gate (empty-array safe)
-Write-Host '[CHECK 3/8] Verifying all fixed volumes are FullyDecrypted (BdeSysprep 0x80310039 gate)...'
-$tier1Done = $false
-try {
-    Import-Module BitLocker -ErrorAction Stop
-    $vols = @(Get-BitLockerVolume -ErrorAction Stop | Where-Object { $_.VolumeType -eq 'OperatingSystem' -or $_.VolumeType -eq 'FixedData' })
-    if ($vols.Count -gt 0) {
-        $tier1Done = $true
-        foreach ($v in $vols) {
-            $volStatus = [string](Get-SafeProperty -InputObject $v -PropertyName 'VolumeStatus' -DefaultValue 'Unknown')
-            $protStatus = [string](Get-SafeProperty -InputObject $v -PropertyName 'ProtectionStatus' -DefaultValue 'Unknown')
-            $pct = [double](Get-SafeProperty -InputObject $v -PropertyName 'EncryptionPercentage' -DefaultValue 0)
-            $mp = [string](Get-SafeProperty -InputObject $v -PropertyName 'MountPoint' -DefaultValue $sysDrive)
-            if ($volStatus -ne 'FullyDecrypted' -or $pct -gt 0 -or ($protStatus -ne 'Off' -and $protStatus -ne '0')) {
-                Write-GateStatus -Level 'BLOCKED' -Message ('Volume ' + $mp + ' is NOT FullyDecrypted (Status=' + $volStatus + ', Encrypted=' + $pct + '%, Protection=' + $protStatus + ').')
-                Write-Host ('          REMEDIATION : Run manage-bde -off ' + $mp + ' and wait for 0.0% Fully Decrypted.') -ForegroundColor Yellow
-                exit 3
+            if ($mismatches.Count -gt 0) {
+                $genBlocks++
+                Write-ToolkitLog '[BLOCKED] Mode [2] (/generalize) blocked because Store Appx mismatches will cause 0x80073cf2.' 'Red'
+                Write-ToolkitLog '          Use Mode [1] (/oobe /shutdown) for single-PC Autopilot prep, or remove mismatched Appx packages first.' 'Yellow'
             }
+            if (@($ap.ThirdPartyAv).Count -gt 0) {
+                $genBlocks++
+                Write-ToolkitLog ('[BLOCKED] Mode [2] (/generalize) blocked because third-party AV/EDR (' + ($ap.ThirdPartyAv -join ', ') + ') risks cloned agent UUIDs.') 'Red'
+            }
+            if ($osState.GeneralizationState -ge 0 -and $osState.GeneralizationState -ne 7) {
+                $genBlocks++
+                Write-ToolkitLog ('[BLOCKED] Mode [2] (/generalize) blocked because GeneralizationState=' + $osState.GeneralizationState + ' (expected 7 / IMAGE_STATE_GENERALIZE_COMPLETE or clean baseline).') 'Red'
+            }
+            if ($genBlocks -gt 0) {
+                Set-RepairTaskbarProgress -State 2 -Percent 100
+                $exitCode = 2
+            } else {
+                $sysprepArgs  = '/generalize /oobe /shutdown'
+                $modeLabel    = 'Generalize + OOBE (/generalize /oobe /shutdown)'
+                $isGeneralize = $true
+            }
+        } else {
+            Write-ToolkitLog '[INFO] Sysprep launch cancelled by operator.' 'Yellow'
+            $exitCode = 0
         }
-        Write-GateStatus -Level 'PASS' -Message 'All fixed volumes are FullyDecrypted (0.0%, Protection Off) via Get-BitLockerVolume.'
-    }
-} catch { $tier1Done = $false }
 
-$fixedDrives = @(Get-CimInstance -ClassName Win32_LogicalDisk -Filter 'DriveType = 3' -ErrorAction SilentlyContinue | ForEach-Object { $_.DeviceID })
-if ($fixedDrives.Count -eq 0) { $fixedDrives = @($sysDrive) }
+        if (-not [string]::IsNullOrEmpty($sysprepArgs)) {
+            # Step A: Cleanly remove temporary Store AutoDownload=2 lock & verify zero policy tattoo for Intune
+            if (Remove-StoreAutoDownloadLock) {
+                Write-ToolkitLog '[PASS] Removed temporary Store AutoDownload policy lock (verified clean for Intune/Autopilot).' 'Green'
+            } else {
+                Write-ToolkitLog '[WARN] Could not verify removal of HKLM:\SOFTWARE\Policies\Microsoft\WindowsStore\AutoDownload.' 'Yellow'
+            }
 
-$tier2Done = $false
-if (-not $tier1Done) {
-    try {
-        $allEncVols = @(Get-CimInstance -Namespace 'root\CIMV2\Security\MicrosoftVolumeEncryption' -ClassName 'Win32_EncryptableVolume' -ErrorAction Stop)
-        $encVols = @($allEncVols | Where-Object {
-            $vt = Get-SafeProperty -InputObject $_ -PropertyName 'VolumeType' -DefaultValue $null
-            $volDrive = [string](Get-SafeProperty -InputObject $_ -PropertyName 'DriveLetter' -DefaultValue '')
-            if ($null -ne $vt) { ([int]$vt -eq 0 -or [int]$vt -eq 1) } else { ($volDrive -in $fixedDrives) }
-        })
-        if ($encVols.Count -gt 0) {
-            $tier2Done = $true
-            foreach ($ev in $encVols) {
-                $convRes = Invoke-CimMethod -InputObject $ev -MethodName 'GetConversionStatus' -ErrorAction Stop
-                $protRes = Invoke-CimMethod -InputObject $ev -MethodName 'GetProtectionStatus' -ErrorAction Stop
-                $convStatus = [int](Get-SafeProperty -InputObject $convRes -PropertyName 'ConversionStatus' -DefaultValue 1)
-                $encPct = [int](Get-SafeProperty -InputObject $convRes -PropertyName 'EncryptionPercentage' -DefaultValue 0)
-                $protStatus = [int](Get-SafeProperty -InputObject $protRes -PropertyName 'ProtectionStatus' -DefaultValue 1)
-                $dl = [string](Get-SafeProperty -InputObject $ev -PropertyName 'DriveLetter' -DefaultValue '')
-                if ([string]::IsNullOrWhiteSpace($dl)) { $dl = [string](Get-SafeProperty -InputObject $ev -PropertyName 'DeviceID' -DefaultValue $sysDrive) }
-                if ($convStatus -ne 0 -or $encPct -gt 0 -or $protStatus -ne 0) {
-                    Write-GateStatus -Level 'BLOCKED' -Message ('Fixed volume ' + $dl + ' is encrypted or protected (ConversionStatus=' + $convStatus + ', Encrypted=' + $encPct + '%, ProtectionStatus=' + $protStatus + ').')
-                    Write-Host ('          REMEDIATION : Run manage-bde -off ' + $dl + ' and verify 0.0% Fully Decrypted via manage-bde -status.') -ForegroundColor Yellow
-                    exit 3
+            # Step B: Close Audit Mode Sysprep GUI if running (Microsoft Learn requirement before CLI sysprep.exe)
+            $guiProcs = @(Get-Process -Name 'sysprep' -ErrorAction SilentlyContinue)
+            if ($guiProcs.Count -gt 0) {
+                Write-ToolkitLog '[INFO] Closing open Sysprep GUI window before invoking CLI sysprep.exe...' 'Cyan'
+                foreach ($gp in $guiProcs) {
+                    try { $gp.CloseMainWindow() | Out-Null } catch {}
+                }
+                Start-Sleep -Seconds 2
+                $guiProcs2 = @(Get-Process -Name 'sysprep' -ErrorAction SilentlyContinue)
+                if ($guiProcs2.Count -gt 0) {
+                    $guiProcs2 | Stop-Process -Force -ErrorAction SilentlyContinue
+                    Start-Sleep -Seconds 1
                 }
             }
-            Write-GateStatus -Level 'PASS' -Message 'All fixed volumes verified FullyDecrypted via Win32_EncryptableVolume CIM.'
-        }
-    } catch { $tier2Done = $false }
-}
 
-if (-not $tier1Done -and -not $tier2Done) {
-    $bdeExe = Join-Path $env:WINDIR 'System32\manage-bde.exe'
-    if (-not (Test-Path $bdeExe)) {
-        Write-GateStatus -Level 'WARN' -Message 'BitLocker module, CIM provider, and manage-bde.exe unavailable; verify decryption manually.'
-    } else {
-        $encPattern = 'Fully Encrypted|Used Space Only Encrypted|Encryption in Progress|Decryption in Progress|Encryption Paused|Decryption Paused|Waiting for Activation|Protection On'
-        foreach ($dl in $fixedDrives) {
-            $bdeOut = (& $bdeExe -status $dl 2>&1) | Out-String
-            if ($LASTEXITCODE -ne 0) {
-                Write-GateStatus -Level 'WARN' -Message ('manage-bde -status ' + $dl + ' returned exit code ' + $LASTEXITCODE + '; verify manually.')
-                continue
+            # Step C: Clean PS 7 proxy temp (and full update/Panther/temp cache purge for Mode [2] /generalize)
+            Clear-Ps7AppxProxyTemp
+            if ($isGeneralize) {
+                Write-ToolkitLog '[INFO] Running pre-generalize cleanup (update cache, temp, old Panther logs)...' 'Cyan'
+                Invoke-PreGeneralizeCleanup -ScriptDir $ScriptDir
             }
-            if ($bdeOut -match $encPattern) {
-                Write-GateStatus -Level 'BLOCKED' -Message ('BitLocker / Device Encryption detected on ' + $dl + ' via manage-bde.')
-                exit 3
+
+            # Step D: Launch sysprep.exe synchronously and validate BOTH exit code AND Panther setuperr.log
+            $sysprepExe = Join-Path $env:SystemRoot 'System32\Sysprep\sysprep.exe'
+            if (-not (Test-Path -LiteralPath $sysprepExe)) {
+                Set-RepairTaskbarProgress -State 2 -Percent 100
+                Write-ToolkitLog ('[ERROR] sysprep.exe not found at: ' + $sysprepExe) 'Red'
+                $exitCode = 8
+            } else {
+                $launchTime = Get-Date
+                Write-ToolkitLog ('[RUN] Launching ' + $modeLabel + ': ' + $sysprepExe + ' ' + $sysprepArgs) 'Cyan'
+                $p = Start-Process -FilePath $sysprepExe -ArgumentList $sysprepArgs -PassThru -Wait
+                $newErrLogged = Test-NewSysprepErrorLog -SinceTime $launchTime
+
+                if ($p.ExitCode -ne 0) {
+                    Set-RepairTaskbarProgress -State 2 -Percent 100
+                    Write-ToolkitLog ('[ERROR] sysprep.exe exited with code ' + $p.ExitCode) 'Red'
+                    Write-ToolkitLog ('[DIAG]  ' + (Get-SysprepErrorDiagnosis)) 'Yellow'
+                    $exitCode = $p.ExitCode
+                } elseif ($newErrLogged) {
+                    Set-RepairTaskbarProgress -State 2 -Percent 100
+                    Write-ToolkitLog '[ERROR] sysprep.exe returned exit code 0 but wrote fatal error(s) to Panther\setuperr.log.' 'Red'
+                    Write-ToolkitLog ('[DIAG]  ' + (Get-SysprepErrorDiagnosis)) 'Yellow'
+                    $exitCode = 9
+                } else {
+                    Set-RepairTaskbarProgress -State 1 -Percent 100
+                    Write-ToolkitLog '[PASS] Sysprep completed cleanly. PC is shutting down into OOBE (press Win x5 at OOBE to Autopilot pre-provision).' 'Green'
+                    $exitCode      = 0
+                    $skipExitPause = $true
+                }
             }
         }
-        Write-GateStatus -Level 'PASS' -Message 'No active BitLocker encryption detected on fixed drives (manage-bde verified).'
     }
-}
-
-# CHECK 4: Servicing, Disk Space & Pending Reboots
-Write-Host '[CHECK 4/8] Checking servicing locks, free disk space, and pending reboots...'
-$driveName = $sysDrive.TrimEnd(':')
-try { $freeBytes = (Get-PSDrive -Name $driveName -ErrorAction Stop).Free } catch { $freeBytes = (New-Object System.IO.DriveInfo($sysDrive)).AvailableFreeSpace }
-$freeGB = [math]::Round($freeBytes / 1GB, 2)
-if ($freeGB -lt 5) {
-    Write-GateStatus -Level 'BLOCKED' -Message ('Low free space on ' + $sysDrive + ' (' + $freeGB + ' GB free; minimum 5 GB required).')
-    exit 5
-}
-if (@(Get-Process -Name 'TiWorker', 'TrustedInstaller' -ErrorAction SilentlyContinue).Count -gt 0) {
-    Write-GateStatus -Level 'BLOCKED' -Message 'Windows Modules Installer (TiWorker / TrustedInstaller) is actively running. Wait for servicing to finish.'
-    exit 5
-}
-foreach ($rk in @('HKLM:\SOFTWARE\Microsoft\Windows\CurrentVersion\Component Based Servicing\RebootPending', 'HKLM:\SOFTWARE\Microsoft\Windows\CurrentVersion\WindowsUpdate\Auto Update\RebootRequired')) {
-    if (Test-Path $rk) {
-        Write-GateStatus -Level 'BLOCKED' -Message ('Pending OS reboot detected (' + $rk + '). Reboot offline in Audit Mode first.')
-        exit 5
-    }
-}
-$smProp = Get-ItemProperty -Path 'HKLM:\SYSTEM\CurrentControlSet\Control\Session Manager' -ErrorAction SilentlyContinue
-$pfro = Get-SafeProperty -InputObject $smProp -PropertyName 'PendingFileRenameOperations' -DefaultValue $null
-if ($null -ne $pfro -and @($pfro | Where-Object { -not [string]::IsNullOrWhiteSpace([string]$_) }).Count -gt 0) {
-    Write-GateStatus -Level 'WARN' -Message 'PendingFileRenameOperations entries exist. Recommended: reboot once offline before Sysprep.'
-}
-Write-GateStatus -Level 'PASS' -Message ('Free disk space: ' + $freeGB + ' GB on ' + $sysDrive + '; servicing idle and no pending OS reboots.')
-
-# CHECK 5: Third-Party Endpoint Security Agents
-Write-Host '[CHECK 5/8] Checking for pre-installed third-party AV/EDR security agents...'
-$foundAv = New-Object System.Collections.Generic.List[string]
-$builtInDefender = @('Windows Defender', 'Microsoft Defender Antivirus')
-try {
-    foreach ($prod in @(Get-CimInstance -Namespace 'root\SecurityCenter2' -ClassName 'AntivirusProduct' -ErrorAction Stop)) {
-        $name = [string](Get-SafeProperty -InputObject $prod -PropertyName 'displayName' -DefaultValue '')
-        if (-not [string]::IsNullOrWhiteSpace($name) -and ($name -notin $builtInDefender)) { $foundAv.Add($name) }
-    }
-} catch { }
-if ($foundAv.Count -gt 0) {
-    Write-GateStatus -Level 'BLOCKED' -Message ('Third-party endpoint security agent(s) detected: ' + ((@($foundAv | Select-Object -Unique)) -join ', '))
-    Write-Host '          REMEDIATION : Uninstall third-party AV/EDR/RMM agents before Sysprep; deploy via MDM/Autopilot.' -ForegroundColor Yellow
-    exit 5
-}
-Write-GateStatus -Level 'PASS' -Message 'No third-party AV/EDR security agents detected in golden image.'
-
-# CHECK 6: Store / Sideloaded AppX Provisioning Parity (0x80073cf2 / KB2769827)
-Write-Host '[CHECK 6/8] Auditing Store and sideloaded AppX parity across all users (0x80073cf2)...'
-Import-Module Appx -ErrorAction SilentlyContinue
-Import-Module Dism -ErrorAction SilentlyContinue
-$prov = @{}
-$appxOk = $true
-try {
-    foreach ($p in @(Get-AppxProvisionedPackage -Online -ErrorAction Stop)) {
-        $dn = [string](Get-SafeProperty -InputObject $p -PropertyName 'DisplayName' -DefaultValue '')
-        $vs = [string](Get-SafeProperty -InputObject $p -PropertyName 'Version' -DefaultValue '')
-        $v = $null
-        if (-not [string]::IsNullOrWhiteSpace($dn) -and [Version]::TryParse($vs, [ref]$v)) {
-            if (-not $prov.ContainsKey($dn) -or $v -gt $prov[$dn]) { $prov[$dn] = $v }
-        }
-    }
-    $allPkgs = @(Get-AppxPackage -AllUsers -ErrorAction Stop)
 } catch {
-    $appxOk = $false
-    Write-GateStatus -Level 'WARN' -Message ('Could not query AppX packages: ' + $_.Exception.Message)
-}
-if ($appxOk) {
-    $bad = New-Object System.Collections.Generic.List[string]
-    foreach ($pkg in $allPkgs) {
-        if ([bool](Get-SafeProperty -InputObject $pkg -PropertyName 'IsFramework' -DefaultValue $false) -or
-            [bool](Get-SafeProperty -InputObject $pkg -PropertyName 'NonRemovable' -DefaultValue $false)) { continue }
-        $sigKind = [string](Get-SafeProperty -InputObject $pkg -PropertyName 'SignatureKind' -DefaultValue '')
-        if ($sigKind -notin @('Store', 'Developer', 'Enterprise')) { continue }
-        $isInstalled = $false
-        foreach ($u in @(Get-SafeProperty -InputObject $pkg -PropertyName 'PackageUserInformation' -DefaultValue @())) {
-            if ($null -eq $u) { continue }
-            $instState = [string](Get-SafeProperty -InputObject $u -PropertyName 'InstallState' -DefaultValue '')
-            if ($instState -match '^Installed' -or $u.ToString() -match '\[Installed') { $isInstalled = $true; break }
-        }
-        if (-not $isInstalled) { continue }
-        $pkgName = [string](Get-SafeProperty -InputObject $pkg -PropertyName 'Name' -DefaultValue '')
-        $fullName = [string](Get-SafeProperty -InputObject $pkg -PropertyName 'PackageFullName' -DefaultValue $pkgName)
-        $pkgVer = $null
-        [void][Version]::TryParse([string](Get-SafeProperty -InputObject $pkg -PropertyName 'Version' -DefaultValue ''), [ref]$pkgVer)
-        if (-not $prov.ContainsKey($pkgName)) {
-            $bad.Add($fullName + ' [' + $sigKind + ': Installed for user only - not provisioned]')
-        } elseif ($null -ne $pkgVer -and $pkgVer -gt $prov[$pkgName]) {
-            $bad.Add($fullName + ' [' + $sigKind + ': User version ' + $pkgVer + ' > Provisioned ' + $prov[$pkgName] + ']')
-        }
+    Set-RepairTaskbarProgress -State 2 -Percent 100
+    $errMsg = '[ERROR] Unhandled Sysprep launcher error: ' + $_.Exception.Message
+    if (Get-Command -Name 'Write-ToolkitLog' -ErrorAction SilentlyContinue) {
+        Write-ToolkitLog $errMsg 'Red'
+    } else {
+        Write-Host $errMsg -ForegroundColor Red
     }
-    if ($bad.Count -gt 0) {
-        Write-GateStatus -Level 'BLOCKED' -Message 'AppX provisioning mismatch detected (will cause Sysprep 0x80073cf2 / KB2769827):'
-        foreach ($b in @($bad | Select-Object -Unique)) { Write-Host ('          - ' + $b) -ForegroundColor Yellow }
-        Write-Host '          REMEDIATION : Remove-AppxPackage -AllUsers -Package "<PackageFullName>"' -ForegroundColor Cyan
-        exit 6
+    $exitCode = 1
+} finally {
+    $global:TOOLKIT_EXIT_CODE = $exitCode
+    Clear-Ps7AppxProxyTemp
+    Stop-ToolkitLog -ExitCode $exitCode
+    if ($skipExitPause) {
+        # Release console immediately so Windows shuts down cleanly without "This app is preventing shutdown"
+        if (-not [string]::IsNullOrEmpty($env:TOOLKIT_PAUSED_FLAG)) { try { [System.IO.File]::WriteAllText($env:TOOLKIT_PAUSED_FLAG, '1') } catch {} }
+    } elseif ($env:TOOLKIT_NONINTERACTIVE -ne '1') {
+        Write-Host ''
+        Write-Host '============================================================================' -ForegroundColor DarkGray
+        Write-Host 'Press ENTER to close this window...' -ForegroundColor White -NoNewline
+        try {
+            Start-Sleep -Milliseconds 250
+            while ([Console]::KeyAvailable) { [void][Console]::ReadKey($true) }
+            while ($true) {
+                $k = [Console]::ReadKey($true)
+                if ($k.Key -eq [ConsoleKey]::Enter -or $k.Key -eq [ConsoleKey]::Escape) { break }
+            }
+            Write-Host ''
+        } catch {
+            Read-Host '' | Out-Null
+        }
+        if (-not [string]::IsNullOrEmpty($env:TOOLKIT_PAUSED_FLAG)) { try { [System.IO.File]::WriteAllText($env:TOOLKIT_PAUSED_FLAG, '1') } catch {} }
     }
-    Write-GateStatus -Level 'PASS' -Message 'All user-installed removable AppX packages match the provisioned baseline.'
+    Exit-RepairSessionGuards -ActivityPrefix 'Sysprep'
 }
-
-exit 0
-::===PS_PAYLOAD_END===
+return

@@ -18,7 +18,9 @@ interface PreFlightViewProps {
   onStateChange: (next: MachineState) => void;
   gates: GateResult[];
   onReset: () => void;
-  onApplyPreset: (preset: 'clean' | 'bitlocker' | 'online-entra' | 'win10-legacy') => void;
+  onApplyPreset: (
+    preset: 'clean' | 'intune-mdm' | 'bitlocker' | 'reboot-battery' | 'win10-legacy'
+  ) => void;
 }
 
 export const PreFlightView: React.FC<PreFlightViewProps> = ({
@@ -86,13 +88,17 @@ export const PreFlightView: React.FC<PreFlightViewProps> = ({
     <div className="space-y-6">
       {/* Toolbar: Mode switch + scenario presets */}
       <div className="flex flex-wrap items-center justify-between gap-4 border-b border-slate-200 pb-4">
-        <div className="inline-flex items-center gap-1 rounded-lg bg-slate-100 p-1" role="tablist" aria-label="Script execution phase">
+        <div
+          className="inline-flex flex-wrap items-center gap-1 rounded-lg bg-slate-100 p-1"
+          role="tablist"
+          aria-label="Script execution phase"
+        >
           <button
             type="button"
             role="tab"
             aria-selected={mode === 'audit-start'}
             onClick={() => onModeChange('audit-start')}
-            className={`rounded-md px-3.5 py-1.5 text-sm font-medium whitespace-nowrap transition-colors focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-[#0067B8] ${
+            className={`rounded-md px-3 py-1.5 text-sm font-medium whitespace-nowrap transition-colors focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-[#0067B8] ${
               mode === 'audit-start'
                 ? 'bg-white text-slate-900 shadow-xs'
                 : 'text-slate-600 hover:text-slate-900'
@@ -103,15 +109,28 @@ export const PreFlightView: React.FC<PreFlightViewProps> = ({
           <button
             type="button"
             role="tab"
-            aria-selected={mode === 'pre-sysprep'}
-            onClick={() => onModeChange('pre-sysprep')}
-            className={`rounded-md px-3.5 py-1.5 text-sm font-medium whitespace-nowrap transition-colors focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-[#0067B8] ${
-              mode === 'pre-sysprep'
+            aria-selected={mode === 'sysprep-oobe'}
+            onClick={() => onModeChange('sysprep-oobe')}
+            className={`rounded-md px-3 py-1.5 text-sm font-medium whitespace-nowrap transition-colors focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-[#0067B8] ${
+              mode === 'sysprep-oobe'
                 ? 'bg-white text-slate-900 shadow-xs'
                 : 'text-slate-600 hover:text-slate-900'
             }`}
           >
-            Run-Sysprep Pre-Flight
+            Mode [1] OOBE Only
+          </button>
+          <button
+            type="button"
+            role="tab"
+            aria-selected={mode === 'sysprep-generalize'}
+            onClick={() => onModeChange('sysprep-generalize')}
+            className={`rounded-md px-3 py-1.5 text-sm font-medium whitespace-nowrap transition-colors focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-[#0067B8] ${
+              mode === 'sysprep-generalize'
+                ? 'bg-white text-slate-900 shadow-xs'
+                : 'text-slate-600 hover:text-slate-900'
+            }`}
+          >
+            Mode [2] Generalize + OOBE
           </button>
         </div>
 
@@ -125,10 +144,17 @@ export const PreFlightView: React.FC<PreFlightViewProps> = ({
           </button>
           <button
             type="button"
-            onClick={() => onApplyPreset('online-entra')}
+            onClick={() => onApplyPreset('intune-mdm')}
             className="rounded-md border border-slate-200 bg-white px-3 py-1.5 text-xs font-medium text-slate-700 whitespace-nowrap hover:bg-slate-50 transition-colors focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-[#0067B8]"
           >
-            Simulate Online + Entra ID
+            Simulate Intune + Entra ID
+          </button>
+          <button
+            type="button"
+            onClick={() => onApplyPreset('reboot-battery')}
+            className="rounded-md border border-slate-200 bg-white px-3 py-1.5 text-xs font-medium text-slate-700 whitespace-nowrap hover:bg-slate-50 transition-colors focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-[#0067B8]"
+          >
+            Simulate Reboot + Battery
           </button>
           <button
             type="button"
@@ -157,7 +183,15 @@ export const PreFlightView: React.FC<PreFlightViewProps> = ({
               blockCount > 0 ? 'text-[#DC2626]' : warnCount > 0 ? 'text-[#D97706]' : 'text-[#16A34A]'
             }`}
           >
-            {blockCount > 0 ? 'Blocked' : warnCount > 0 ? 'Ready with Warnings' : 'Ready to Generalize'}
+            {blockCount > 0
+              ? 'Blocked'
+              : warnCount > 0
+                ? 'Ready with Warnings'
+                : mode === 'audit-start'
+                  ? 'Ready for Updates'
+                  : mode === 'sysprep-oobe'
+                    ? 'Ready to Reseal (OOBE)'
+                    : 'Ready to Generalize'}
           </p>
         </div>
         <div className="rounded-lg border border-slate-200 bg-white px-4 py-3.5">
@@ -395,6 +429,42 @@ export const PreFlightView: React.FC<PreFlightViewProps> = ({
               <label className="flex items-center gap-2 text-xs text-slate-700">
                 <input
                   type="checkbox"
+                  checked={state.mdmEnrolled}
+                  onChange={(e) => update('mdmEnrolled', e.target.checked)}
+                  className="h-4 w-4 rounded border-slate-300 accent-[#0067B8]"
+                />
+                Intune / MDM Enrolled
+              </label>
+              <label className="flex items-center gap-2 text-xs text-slate-700">
+                <input
+                  type="checkbox"
+                  checked={state.hasPolicyTattoos}
+                  onChange={(e) => update('hasPolicyTattoos', e.target.checked)}
+                  className="h-4 w-4 rounded border-slate-300 accent-[#0067B8]"
+                />
+                WSUS / Telemetry Policy Tattoo
+              </label>
+              <label className="flex items-center gap-2 text-xs text-slate-700">
+                <input
+                  type="checkbox"
+                  checked={state.onBatteryPower}
+                  onChange={(e) => update('onBatteryPower', e.target.checked)}
+                  className="h-4 w-4 rounded border-slate-300 accent-[#0067B8]"
+                />
+                Running on Battery Power
+              </label>
+              <label className="flex items-center gap-2 text-xs text-slate-700">
+                <input
+                  type="checkbox"
+                  checked={state.generalizationState !== 7}
+                  onChange={(e) => update('generalizationState', e.target.checked ? 3 : 7)}
+                  className="h-4 w-4 rounded border-slate-300 accent-[#0067B8]"
+                />
+                Broken GeneralizationState (!= 7)
+              </label>
+              <label className="flex items-center gap-2 text-xs text-slate-700">
+                <input
+                  type="checkbox"
                   checked={!state.has2023Cert}
                   onChange={(e) => update('has2023Cert', !e.target.checked)}
                   className="h-4 w-4 rounded border-slate-300 accent-[#0067B8]"
@@ -416,8 +486,10 @@ export const PreFlightView: React.FC<PreFlightViewProps> = ({
               </h2>
               <p className="text-xs text-slate-500">
                 {mode === 'audit-start'
-                  ? 'Evaluating RUN-IMMEDIATELY-NO-INTERNET-AUDIT-MODE-START.cmd gates'
-                  : 'Evaluating Run-Sysprep.cmd generalization gates'}
+                  ? 'Evaluating RUN-IMMEDIATELY-NO-INTERNET-AUDIT-MODE-START.cmd (Audit-Mode gate before registry write)'
+                  : mode === 'sysprep-oobe'
+                    ? 'Evaluating Run-Sysprep.cmd Mode [1] (/oobe /shutdown — Recommended for Autopilot Pre-Provisioning)'
+                    : 'Evaluating Run-Sysprep.cmd Mode [2] (/generalize /oobe /shutdown — Golden Image Capture)'}
               </p>
             </div>
             <span className="font-mono text-xs text-slate-500 tabular-nums">

@@ -40,8 +40,8 @@ export const AppxParityView: React.FC<AppxParityViewProps> = ({
 
   const handleAddSubmit = (e: React.FormEvent) => {
     e.preventDefault();
-    const cleanName = nameInput.trim();
-    const cleanVer = versionInput.trim();
+    const cleanName = nameInput.trim().replace(/\s+/g, '');
+    const cleanVer = versionInput.trim().replace(/\s+/g, '');
     if (!cleanName || !cleanVer) return;
 
     const fullName = `${cleanName}_${cleanVer}_x64__8wekyb3d8bbwe`;
@@ -68,7 +68,7 @@ export const AppxParityView: React.FC<AppxParityViewProps> = ({
           </h2>
           <p className="mt-0.5 text-sm text-slate-600">
             Compares installed per-user AppX packages against <code className="text-xs">Get-AppxProvisionedPackage -Online</code> for Build{' '}
-            <span className="font-mono tabular-nums">{buildNumber}</span>.
+            <span className="font-mono tabular-nums">{buildNumber}</span>. Mismatches are safe for Mode [1] (<code className="text-xs">/oobe /shutdown</code>) and hard-blocked only for Mode [2] (<code className="text-xs">/generalize</code>).
           </p>
         </div>
 
@@ -87,7 +87,7 @@ export const AppxParityView: React.FC<AppxParityViewProps> = ({
           <div className="flex items-center gap-2.5 text-sm text-[#16A34A]">
             <CheckCircle2 className="h-4 w-4 shrink-0" aria-hidden="true" />
             <span className="font-medium">
-              All {userPackages.length} evaluated packages match the provisioned baseline. Sysprep AppX gate passes.
+              All {userPackages.length} evaluated packages match the provisioned baseline. Both Mode [1] (/oobe) and Mode [2] (/generalize) pass.
             </span>
           </div>
         ) : (
@@ -95,7 +95,7 @@ export const AppxParityView: React.FC<AppxParityViewProps> = ({
             <div className="flex items-center gap-2 text-sm font-semibold text-[#DC2626]">
               <AlertTriangle className="h-4 w-4 shrink-0" aria-hidden="true" />
               <span>
-                {mismatches.length} mismatch(es) will trigger Sysprep error 0x80073cf2
+                {mismatches.length} mismatch(es) hard-block Mode [2] (/generalize) due to 0x80073cf2 — safe for Mode [1] (/oobe /shutdown)
               </span>
             </div>
             <div className="divide-y divide-slate-100 border-t border-slate-100">
@@ -216,6 +216,10 @@ export const AppxParityView: React.FC<AppxParityViewProps> = ({
                         <span className="text-[#DC2626]">Mismatch (0x80073cf2)</span>
                       ) : pkg.isFramework ? (
                         <span className="text-slate-500">Skipped (Framework)</span>
+                      ) : pkg.signatureKind === 'System' ? (
+                        <span className="text-slate-500">Skipped (System)</span>
+                      ) : pkg.nonRemovable ? (
+                        <span className="text-slate-500">Skipped (Non-Removable)</span>
                       ) : (
                         <span className="text-[#16A34A]">Aligned</span>
                       )}

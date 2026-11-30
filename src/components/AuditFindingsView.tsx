@@ -26,7 +26,7 @@ export const AuditFindingsView: React.FC = () => {
             Official Microsoft Learn Audit Findings (Windows 10 &amp; 11)
           </h2>
           <p className="mt-0.5 text-sm text-slate-600">
-            Official Microsoft Learn verified fixes implemented in v3.0.0 across both standalone tracks (Main 25H2+ &amp; Compatibility &lt;= 24H2) and the modular reference library.
+            Official Microsoft Learn verified fixes implemented in v3.1.0 across the modular <code className="text-xs">scripts/components/</code> architecture for Windows 10 and Windows 11.
           </p>
         </div>
 
@@ -68,7 +68,7 @@ export const AuditFindingsView: React.FC = () => {
               <a
                 href={finding.learnUrl}
                 target="_blank"
-                rel="noreferrer"
+                rel="noopener noreferrer"
                 className="inline-flex items-center gap-1 text-xs font-medium text-[#0067B8] hover:underline whitespace-nowrap"
               >
                 {finding.learnReference}

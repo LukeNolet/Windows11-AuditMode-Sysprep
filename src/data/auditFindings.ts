@@ -208,6 +208,50 @@ export const OFFICIAL_AUDIT_FINDINGS: AuditFinding[] = [
     learnReference: 'Cmd.exe Command-Line Limitation & about_Script_Blocks',
     learnUrl: 'https://learn.microsoft.com/en-us/troubleshoot/windows-client/shell-experience/command-line-string-limitation',
   },
+  {
+    id: 'F-19',
+    severity: 'Critical',
+    title: 'Audit-Mode & Intune MDM Hard Gate Before Any Registry Write',
+    scope: 'RUN-IMMEDIATELY-NO-INTERNET-AUDIT-MODE-START.cmd & Check-OsAndAuditState.ps1',
+    summary:
+      'Writing WindowsStore\\AutoDownload=2 before confirming Audit Mode risked modifying a live desktop PC if launched accidentally, and checking dsregcmd alone missed active Intune MDM enrollments under HKLM:\\SOFTWARE\\Microsoft\\Enrollments.',
+    fix: 'Gate on Audit Mode, CleanupState==2, non-SYSTEM, zero AD, zero Entra ID, and zero Intune MDM enrollment in Step 1 before touching the registry, aborting cleanly with exit code 2.',
+    learnReference: 'Windows Audit Mode & dsregcmd Reference',
+    learnUrl: 'https://learn.microsoft.com/en-us/windows-hardware/manufacture/desktop/audit-mode-overview',
+  },
+  {
+    id: 'F-20',
+    severity: 'Compatibility',
+    title: 'Dual Sysprep Mode Selection: Autopilot /oobe vs Golden-Image /generalize',
+    scope: 'Run-Sysprep.cmd & Check-AppxParity.ps1',
+    summary:
+      'Running /generalize on a single PC after installing OEM drivers and Windows Updates strips PnP instances unnecessarily and triggers Store AppX 0x80073cf2 errors prior to Autopilot Pre-Provisioning.',
+    fix: 'Provide interactive Mode [1] Reseal to OOBE Only (/oobe /shutdown — recommended for 5x Windows-key Autopilot Pre-Provisioning) alongside Mode [2] Generalize + OOBE (/generalize /oobe /shutdown — hard-blocked on AppX mismatches, 3P AV, or invalid GeneralizationState).',
+    learnReference: 'Windows Autopilot for Pre-Provisioned Deployment',
+    learnUrl: 'https://learn.microsoft.com/en-us/autopilot/pre-provision',
+  },
+  {
+    id: 'F-21',
+    severity: 'Hardening',
+    title: 'Zero Intune Policy Tattooing, Open Sysprep GUI Closure & AC Power Check',
+    scope: 'Run-Sysprep.cmd, Lock-StorePolicy.ps1 & Check-AutopilotReadiness.ps1',
+    summary:
+      'Leaving an empty WindowsStore policy key can tattoo Intune policy state, an open Audit Mode Sysprep GUI window conflicts with CLI sysprep.exe, and running Sysprep on battery risks mid-reseal power loss.',
+    fix: 'Delete both AutoDownload and the empty WindowsStore parent key with verification, gracefully close any open sysprep.exe GUI process before CLI execution, audit WSUS/telemetry policy tattoos and WinRE/Offline Autopilot JSON, and warn on battery power.',
+    learnReference: 'Sysprep Command-Line Options & Autopilot Requirements',
+    learnUrl: 'https://learn.microsoft.com/en-us/windows-hardware/manufacture/desktop/sysprep-command-line-options',
+  },
+  {
+    id: 'F-22',
+    severity: 'Hardening',
+    title: 'Signed cmd.exe In-Memory UAC Elevation, PowerShell 7 Appx Proxy Cleanup & Console Guards',
+    scope: 'Both .cmd Launchers, Common-Helpers.ps1 & Repair-ConsoleProgress.ps1',
+    summary:
+      'Elevating downloaded .cmd scripts directly triggers Mark-of-the-Web warnings, temp elev_*.ps1 files can be blocked by AppLocker/WDAC, and PowerShell 7 WinPSCompatSession can leave %TEMP%\\remoteIpMoProxy_* folders behind.',
+    fix: 'Elevate in-memory via Microsoft-signed C:\\Windows\\System32\\cmd.exe /c call (default Yes in 60s), auto-hand off to elevated Windows Terminal (/NoWT opt-out), enable QuickEdit/Sleep guards and default logging (/NoLog), and clean PowerShell 7 Appx compatibility sessions and temp proxy folders automatically.',
+    learnReference: 'PowerShell Windows Compatibility & Start-Process',
+    learnUrl: 'https://learn.microsoft.com/en-us/powershell/module/microsoft.powershell.core/about/about_windows_powershell_compatibility',
+  },
 ];
 
 export const SAMPLE_SETUPERR_LOGS: Array<{ label: string; content: string }> = [

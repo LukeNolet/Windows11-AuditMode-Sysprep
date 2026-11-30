@@ -40,7 +40,7 @@ const NAV_ITEMS: NavItem[] = [
 
 export function App() {
   const [section, setSection] = useState<ActiveSection>('preflight');
-  const [mode, setMode] = useState<ScriptMode>('pre-sysprep');
+  const [mode, setMode] = useState<ScriptMode>('sysprep-oobe');
   const [machineState, setMachineState] = useState<MachineState>(DEFAULT_MACHINE_STATE);
   const [userPackages, setUserPackages] = useState<AppxUserPackage[]>(DEFAULT_USER_PACKAGES);
 
@@ -65,7 +65,7 @@ export function App() {
   };
 
   const handleApplyPreset = (
-    preset: 'clean' | 'bitlocker' | 'online-entra' | 'win10-legacy'
+    preset: 'clean' | 'intune-mdm' | 'bitlocker' | 'reboot-battery' | 'win10-legacy'
   ) => {
     if (preset === 'clean') {
       handleReset();
@@ -78,12 +78,22 @@ export function App() {
       });
       return;
     }
-    if (preset === 'online-entra') {
+    if (preset === 'intune-mdm') {
       setMachineState({
         ...DEFAULT_MACHINE_STATE,
         physicalNicUp: true,
         hasRoutedGateway: true,
         azureAdJoined: true,
+        mdmEnrolled: true,
+      });
+      return;
+    }
+    if (preset === 'reboot-battery') {
+      setMachineState({
+        ...DEFAULT_MACHINE_STATE,
+        rebootPending: true,
+        onBatteryPower: true,
+        hasPolicyTattoos: true,
       });
       return;
     }
@@ -164,8 +174,8 @@ export function App() {
 
         <div className="hidden border-t border-slate-100 px-5 py-4 text-xs text-slate-500 lg:block">
           <p className="font-medium text-slate-700">Repository Baseline</p>
-          <p className="mt-1 font-mono tabular-nums">v3.0.0 · Dual Standalone</p>
-          <p className="mt-1">Main 25H2+ &amp; Compat &lt;= 24H2</p>
+          <p className="mt-1 font-mono tabular-nums">v3.1.0 · Modular Components</p>
+          <p className="mt-1">Win 10 &amp; 11 · Autopilot Safe</p>
         </div>
       </aside>
 

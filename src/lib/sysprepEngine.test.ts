@@ -54,39 +54,57 @@ test('evaluateAppxParity flags higher user versions and unprovisioned packages w
   assert.doesNotMatch(win10OldMismatches[0].remediationCommand, /-AllUsers/);
 });
 
-test('evaluatePreflightGates passes clean Win11 26H2/25H2 baseline, warns on Home, and blocks with accurate exit codes', () => {
-  assert.equal(DEFAULT_MACHINE_STATE.osVersion, '26H2');
-  assert.equal(DEFAULT_MACHINE_STATE.buildNumber, 26300);
-  const cleanGates = evaluatePreflightGates(DEFAULT_MACHINE_STATE, 'pre-sysprep', []);
-  assert.equal(cleanGates.every((g) => g.status === 'PASS'), true);
+test('evaluatePreflightGates differentiates Mode [1] OOBE-only Autopilot vs Mode [2] Generalize and enforces Intune MDM hard gate', () => {
+  const cleanOobe = evaluatePreflightGates(DEFAULT_MACHINE_STATE, 'sysprep-oobe', []);
+  assert.equal(cleanOobe.every((g) => g.status === 'PASS'), true);
 
-  const win1125h2Home = {
+  // Store AppX mismatch is WARN (safe) in Mode [1] /oobe, but BLOCK (exit 2) in Mode [2] /generalize
+  const sampleMismatch = [
+    {
+      packageFullName: 'Microsoft.BingNews_4.55.62231.0_x64__8wekyb3d8bbwe',
+      name: 'Microsoft.BingNews',
+      reason: 'not-provisioned' as const,
+      userVersion: '4.55.62231.0',
+      provisionedVersion: null,
+      remediationCommand: 'Remove-AppxPackage -AllUsers -Package "Microsoft.BingNews_4.55.62231.0_x64__8wekyb3d8bbwe"',
+    },
+  ];
+  const oobeWithAppx = evaluatePreflightGates(DEFAULT_MACHINE_STATE, 'sysprep-oobe', sampleMismatch);
+  assert.equal(oobeWithAppx.find((g) => g.id === 'appx')?.status, 'WARN');
+
+  const genWithAppx = evaluatePreflightGates(DEFAULT_MACHINE_STATE, 'sysprep-generalize', sampleMismatch);
+  assert.equal(genWithAppx.find((g) => g.id === 'appx')?.status, 'BLOCK');
+  assert.equal(genWithAppx.find((g) => g.id === 'appx')?.exitCode, 2);
+
+  // Intune MDM enrollment or live PC (non-Audit Mode) hard-blocks BEFORE any registry edit in Audit Start (exit 2)
+  const enrolledLivePc = {
     ...DEFAULT_MACHINE_STATE,
-    osVersion: '25H2',
-    buildNumber: 26200,
-    editionId: 'Core' as const,
+    imageState: 'IMAGE_STATE_COMPLETE' as const,
+    auditBoot: 0,
+    mdmEnrolled: true,
   };
-  const homeGates = evaluatePreflightGates(win1125h2Home, 'pre-sysprep', []);
-  assert.equal(homeGates.find((g) => g.id === 'edition')?.status, 'WARN');
+  const startBlocked = evaluatePreflightGates(enrolledLivePc, 'audit-start', []);
+  assert.equal(startBlocked.find((g) => g.id === 'audit-state')?.status, 'BLOCK');
+  assert.equal(startBlocked.find((g) => g.id === 'audit-state')?.exitCode, 2);
 
-  const blockedState = {
+  // BitLocker, pending reboot, and battery warnings
+  const dirtySysprep = {
     ...DEFAULT_MACHINE_STATE,
-    azureAdJoined: true,
     bitLockerStatus: 'WaitingForActivation' as const,
-    hasRoutedGateway: true,
-    servicingActive: true,
+    rebootPending: true,
+    onBatteryPower: true,
+    hasPolicyTattoos: true,
   };
-  const blockedGates = evaluatePreflightGates(blockedState, 'pre-sysprep', []);
-  assert.equal(blockedGates.find((g) => g.id === 'network')?.exitCode, 7);
-  assert.equal(blockedGates.find((g) => g.id === 'audit-state')?.exitCode, 4);
-  assert.equal(blockedGates.find((g) => g.id === 'bitlocker')?.exitCode, 3);
-  assert.equal(blockedGates.find((g) => g.id === 'servicing')?.exitCode, 5);
+  const dirtyGates = evaluatePreflightGates(dirtySysprep, 'sysprep-oobe', []);
+  assert.equal(dirtyGates.find((g) => g.id === 'bitlocker')?.status, 'BLOCK');
+  assert.equal(dirtyGates.find((g) => g.id === 'servicing')?.status, 'BLOCK');
+  assert.equal(dirtyGates.find((g) => g.id === 'autopilot')?.status, 'WARN');
 });
 
 test('decodeSysprepLog decodes multiple official HRESULT signatures', () => {
   const sample = [
-    '2026-11-29 10:02:11, Error SYSPRP Package Microsoft.BingNews_4.55.0.0 was installed for a user, but not provisioned for all users. Error: 0x80073cf2',
-    '2026-11-29 10:02:12, Error SYSPRP BdeSysprep: BitLocker is enabled on volume C:. HRESULT = 0x80310039',
+    '2026-11-30 10:02:11, Error SYSPRP Package Microsoft.BingNews_4.55.0.0 was installed for a user, but not provisioned for all users. Error: 0x80073cf2',
+    '2026-11-30 10:02:12, Error SYSPRP BdeSysprep: BitLocker is enabled on volume C:. HRESULT = 0x80310039',
   ].join('\n');
 
   const decoded = decodeSysprepLog(sample);

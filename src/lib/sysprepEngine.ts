@@ -1,4 +1,4 @@
-export type ScriptMode = 'audit-start' | 'pre-sysprep';
+export type ScriptMode = 'audit-start' | 'sysprep-oobe' | 'sysprep-generalize';
 export type GateStatus = 'PASS' | 'WARN' | 'BLOCK';
 
 export interface AppxUserPackage {
@@ -26,12 +26,14 @@ export interface MachineState {
   editionId: 'Professional' | 'Enterprise' | 'Education' | 'EnterpriseS' | 'Core';
   partOfDomain: boolean;
   azureAdJoined: boolean;
+  mdmEnrolled: boolean;
   auditBoot: number;
   imageState:
     | 'IMAGE_STATE_UNDEPLOYABLE'
     | 'IMAGE_STATE_GENERALIZE_RESEAL_TO_AUDIT'
     | 'IMAGE_STATE_COMPLETE';
   cleanupState: number;
+  generalizationState: number;
   physicalNicUp: boolean;
   hasRoutedGateway: boolean;
   bitLockerStatus:
@@ -46,6 +48,8 @@ export interface MachineState {
   pendingFileRenameOps: boolean;
   strayProfiles: string[];
   thirdPartyAv: string[];
+  hasPolicyTattoos: boolean;
+  onBatteryPower: boolean;
   secureBootEnabled: boolean;
   has2023Cert: boolean;
   tpmSpecVersion: '2.0' | '1.2' | 'None';
@@ -101,9 +105,11 @@ export const DEFAULT_MACHINE_STATE: MachineState = {
   editionId: 'Enterprise',
   partOfDomain: false,
   azureAdJoined: false,
+  mdmEnrolled: false,
   auditBoot: 1,
-  imageState: 'IMAGE_STATE_UNDEPLOYABLE',
+  imageState: 'IMAGE_STATE_GENERALIZE_RESEAL_TO_AUDIT',
   cleanupState: 2,
+  generalizationState: 7,
   physicalNicUp: false,
   hasRoutedGateway: false,
   bitLockerStatus: 'FullyDecrypted',
@@ -113,6 +119,8 @@ export const DEFAULT_MACHINE_STATE: MachineState = {
   pendingFileRenameOps: false,
   strayProfiles: [],
   thirdPartyAv: [],
+  hasPolicyTattoos: false,
+  onBatteryPower: false,
   secureBootEnabled: true,
   has2023Cert: true,
   tpmSpecVersion: '2.0',
@@ -234,300 +242,416 @@ export function evaluateAppxParity(
   return mismatches;
 }
 
+function createGate(
+  id: string,
+  step: number,
+  name: string,
+  status: GateStatus,
+  exitCode: number,
+  summary: string,
+  remediation?: string
+): GateResult {
+  if (remediation === undefined) {
+    return { id, step, name, status, exitCode, summary };
+  }
+  return { id, step, name, status, exitCode, summary, remediation };
+}
+
+function evaluateContextGate(state: MachineState): GateResult {
+  const name = 'Elevation & Interactive Context';
+
+  if (!state.isAdmin) {
+    return createGate(
+      'context',
+      1,
+      name,
+      'BLOCK',
+      1,
+      'Non-elevated shell detected. Signed cmd.exe UAC elevation prompt (defaults Yes in 60s) is required.',
+      'Approve the [Y/N] UAC prompt or launch as Administrator (aborts under /NonInteractive).'
+    );
+  }
+
+  if (state.isLocalSystem) {
+    return createGate(
+      'context',
+      1,
+      name,
+      'BLOCK',
+      2,
+      'Running under NT AUTHORITY\\SYSTEM breaks modern shell and AppX registration. Aborts before any registry edits.',
+      'Log into the interactive Audit Mode Administrator desktop and re-run.'
+    );
+  }
+
+  return createGate(
+    'context',
+    1,
+    name,
+    'PASS',
+    0,
+    'Elevated interactive Administrator session confirmed (PS 7 auto-detect / PS 5.1 fallback).'
+  );
+}
+
+function evaluateAuditStateGate(state: MachineState, isGeneralize: boolean): GateResult {
+  const name = 'Audit Mode, Workgroup & Intune MDM Gate';
+  const isAuditMode =
+    state.imageState !== 'IMAGE_STATE_COMPLETE' &&
+    (state.auditBoot === 1 || state.imageState.includes('AUDIT'));
+
+  if (!isAuditMode) {
+    return createGate(
+      'audit-state',
+      2,
+      name,
+      'BLOCK',
+      2,
+      `PC is NOT in Windows Audit Mode (ImageState=${state.imageState}, AuditBoot=${state.auditBoot}). Aborts with zero registry writes so live PCs are protected.`,
+      'Press Ctrl+Shift+F3 at the OOBE screen while offline to enter Audit Mode.'
+    );
+  }
+
+  const joins: string[] = [];
+  if (state.partOfDomain) joins.push('Active Directory');
+  if (state.azureAdJoined) joins.push('Microsoft Entra ID');
+  if (state.mdmEnrolled) joins.push('Intune / MDM Enrollment');
+
+  if (joins.length > 0) {
+    return createGate(
+      'audit-state',
+      2,
+      name,
+      'BLOCK',
+      2,
+      `Device is enrolled or joined (${joins.join(', ')}). Per Microsoft Learn, Sysprep does NOT strip MDM/Entra IDs and breaks Autopilot.`,
+      'Wipe or reinstall clean Windows media; never run Sysprep on an enrolled device.'
+    );
+  }
+
+  if (state.cleanupState !== 2) {
+    return createGate(
+      'audit-state',
+      2,
+      name,
+      'BLOCK',
+      2,
+      `Incomplete prior Sysprep detected (CleanupState=${state.cleanupState}, expected 2).`,
+      'Restore a clean VM snapshot or re-image from clean Windows installation media.'
+    );
+  }
+
+  if (isGeneralize && state.generalizationState !== 7) {
+    return createGate(
+      'audit-state',
+      2,
+      name,
+      'BLOCK',
+      2,
+      `Mode [2] (/generalize) blocked: GeneralizationState=${state.generalizationState} (expected 7).`,
+      'Use Mode [1] (/oobe /shutdown) for single-PC Autopilot prep or rebuild from clean ISO.'
+    );
+  }
+
+  return createGate(
+    'audit-state',
+    2,
+    name,
+    'PASS',
+    0,
+    `Audit Mode & clean Workgroup confirmed (zero AD/Entra/Intune MDM, CleanupState=2, GeneralizationState=${state.generalizationState}).`
+  );
+}
+
+function evaluateEditionGate(state: MachineState): GateResult {
+  const name = 'OS Build, Edition & Autopilot Eligibility';
+
+  if (state.buildNumber < 10240) {
+    return createGate(
+      'edition',
+      3,
+      name,
+      'BLOCK',
+      2,
+      `Unsupported Windows build (${state.buildNumber}). Windows 10 (1507 / 10240) or Windows 11 (21H2-26H2+) required.`,
+      'Deploy a supported Windows 10 or Windows 11 release.'
+    );
+  }
+
+  if (state.upgradedOs && state.buildNumber < 14393) {
+    return createGate(
+      'edition',
+      3,
+      name,
+      'BLOCK',
+      2,
+      `In-place upgraded OS detected on Build ${state.buildNumber}. Sysprep is unsupported on upgraded images before Windows 10 1607 (14393).`,
+      'Rebuild the reference image from a clean Windows ISO.'
+    );
+  }
+
+  if (state.editionId === 'Core') {
+    return createGate(
+      'edition',
+      3,
+      name,
+      'WARN',
+      0,
+      `${state.osFamily} Home/Core (${state.osVersion}, Build ${state.buildNumber}) does NOT support Autopilot Pre-Provisioning or Store AutoDownload GPO.`,
+      'Upgrade to Pro, Enterprise, or Education for Autopilot and Intune workflows.'
+    );
+  }
+
+  if (state.upgradedOs) {
+    return createGate(
+      'edition',
+      3,
+      name,
+      'WARN',
+      0,
+      `${state.osFamily} ${state.editionId} (${state.osVersion}, Build ${state.buildNumber}) was in-place upgraded. Clean ISO is recommended.`,
+      'Prefer building from clean installation media when preparing enterprise images.'
+    );
+  }
+
+  return createGate(
+    'edition',
+    3,
+    name,
+    'PASS',
+    0,
+    `${state.osFamily} ${state.editionId} (${state.osVersion}, Build ${state.buildNumber}) supports Autopilot Pre-Provisioning & Intune.`
+  );
+}
+
+function evaluateServicingGate(state: MachineState, isSysprep: boolean): GateResult {
+  const name = 'Pending Reboots, Servicing Locks & Disk Space';
+  const severity: GateStatus = isSysprep ? 'BLOCK' : 'WARN';
+  const exitCode = isSysprep ? 2 : 0;
+
+  if (state.freeSpaceGb < 5) {
+    return createGate(
+      'servicing',
+      4,
+      name,
+      severity,
+      exitCode,
+      `Low system drive free space (${state.freeSpaceGb.toFixed(1)} GB; minimum 5.0 GB required).`,
+      'Free at least 5.0 GB on %SystemDrive% before running Sysprep.'
+    );
+  }
+
+  if (state.rebootPending || state.servicingActive) {
+    const issue = state.rebootPending
+      ? 'Pending CBS / Windows Update / pending.xml reboot detected'
+      : 'Active TiWorker / TrustedInstaller / DISM servicing lock running';
+    return createGate(
+      'servicing',
+      4,
+      name,
+      severity,
+      exitCode,
+      `${issue} (${state.freeSpaceGb.toFixed(1)} GB free).`,
+      'Reboot once in Audit Mode so updates/drivers finish cleanly, then re-run Run-Sysprep.cmd.'
+    );
+  }
+
+  if (state.pendingFileRenameOps) {
+    return createGate(
+      'servicing',
+      4,
+      name,
+      'WARN',
+      0,
+      `Non-empty PendingFileRenameOperations entries exist (${state.freeSpaceGb.toFixed(1)} GB free).`,
+      'Consider rebooting once in Audit Mode so staged driver/MSI files commit cleanly.'
+    );
+  }
+
+  return createGate(
+    'servicing',
+    4,
+    name,
+    'PASS',
+    0,
+    `Zero pending CBS/WU/pending.xml reboots, zero active servicing locks, ${state.freeSpaceGb.toFixed(1)} GB free.`
+  );
+}
+
+function evaluateBitLockerGate(state: MachineState, isSysprep: boolean): GateResult {
+  const name = 'BitLocker / Device Encryption (0x80310039)';
+
+  if (state.bitLockerStatus !== 'FullyDecrypted') {
+    return createGate(
+      'bitlocker',
+      5,
+      name,
+      isSysprep ? 'BLOCK' : 'WARN',
+      isSysprep ? 2 : 0,
+      `Fixed volume encryption state is ${state.bitLockerStatus}. BdeSysprep.dll will fail with 0x80310039.`,
+      'Run manage-bde -off %SystemDrive% and wait until Conversion Status reaches Fully Decrypted (0.0%).'
+    );
+  }
+
+  return createGate(
+    'bitlocker',
+    5,
+    name,
+    'PASS',
+    0,
+    'All fixed volumes verified FullyDecrypted (0.0%, Protection Off) across 3-tier locale-independent checks.'
+  );
+}
+
+function evaluateAppxGate(appxMismatches: AppxMismatch[], isGeneralize: boolean): GateResult {
+  const name = 'Store AppX Provisioning Parity (0x80073cf2)';
+
+  if (appxMismatches.length === 0) {
+    return createGate(
+      'appx',
+      6,
+      name,
+      'PASS',
+      0,
+      'Zero Store AppX mismatches — both Mode [1] (/oobe) and Mode [2] (/generalize) are clean.'
+    );
+  }
+
+  if (isGeneralize) {
+    return createGate(
+      'appx',
+      6,
+      name,
+      'BLOCK',
+      2,
+      `${appxMismatches.length} Store AppX mismatch(es) hard-block Mode [2] (/generalize) to prevent 0x80073cf2.`,
+      appxMismatches[0].remediationCommand
+    );
+  }
+
+  return createGate(
+    'appx',
+    6,
+    name,
+    'WARN',
+    0,
+    `${appxMismatches.length} Store AppX mismatch(es) detected — SAFE for Mode [1] (/oobe /shutdown); blocks Mode [2] (/generalize).`,
+    'Use Mode [1] (/oobe /shutdown) for single-PC Autopilot prep, or remove mismatched packages before /generalize.'
+  );
+}
+
+function evaluateAutopilotGate(
+  state: MachineState,
+  isSysprep: boolean,
+  isGeneralize: boolean
+): GateResult {
+  const name = 'Autopilot Cleanliness, TPM/UEFI, AV & AC Power';
+
+  if (isGeneralize && state.thirdPartyAv.length > 0) {
+    return createGate(
+      'autopilot',
+      7,
+      name,
+      'BLOCK',
+      2,
+      `Mode [2] (/generalize) blocked: third-party AV/EDR detected (${state.thirdPartyAv.join(', ')}). Risks cloned agent UUIDs.`,
+      'Uninstall third-party AV/EDR before capturing a golden image; deploy post-OOBE via Intune.'
+    );
+  }
+
+  const advisories: string[] = [];
+  if (state.thirdPartyAv.length > 0) advisories.push(`3P AV/EDR (${state.thirdPartyAv.join(', ')})`);
+  if (state.hasPolicyTattoos) advisories.push('WSUS/WU/Telemetry policy tattoo');
+  if (state.strayProfiles.length > 0) advisories.push(`extra local profile(s): ${state.strayProfiles.join(', ')}`);
+  if (state.onBatteryPower && isSysprep) advisories.push('running on battery power (connect AC)');
+  if (!state.secureBootEnabled) advisories.push('Secure Boot disabled');
+  if (!state.has2023Cert) advisories.push('Windows UEFI CA 2023 missing in db');
+  if (state.tpmSpecVersion !== '2.0' || !state.tpmReady) {
+    advisories.push(`TPM ${state.tpmSpecVersion} (Ready=${state.tpmReady})`);
+  }
+
+  if (advisories.length > 0) {
+    return createGate(
+      'autopilot',
+      7,
+      name,
+      'WARN',
+      0,
+      `Autopilot / hardware advisories: ${advisories.join('; ')}.`,
+      'Connect AC power, clear WSUS/telemetry tattoos and extra local users, and verify TPM 2.0 + UEFI CA 2023.'
+    );
+  }
+
+  return createGate(
+    'autopilot',
+    7,
+    name,
+    'PASS',
+    0,
+    'TPM 2.0 Ready, UEFI CA 2023 present, AC power OK, zero policy tattoos, zero extra users, zero 3P AV/EDR.'
+  );
+}
+
+function evaluateNetworkGate(state: MachineState, mode: ScriptMode): GateResult {
+  const name = 'Network Isolation & Store Policy Hygiene';
+  const reasons: string[] = [];
+  if (state.physicalNicUp) reasons.push('active physical NIC');
+  if (state.hasRoutedGateway) reasons.push('routed default gateway');
+
+  if (reasons.length === 0) {
+    const summary =
+      mode === 'audit-start'
+        ? 'Network offline. Temporary Store AutoDownload=2 lock applied cleanly.'
+        : 'Network offline. Run-Sysprep.cmd will delete both AutoDownload and the empty WindowsStore parent key (zero Intune tattoo).';
+    return createGate('network', 8, name, 'PASS', 0, summary);
+  }
+
+  const detail = reasons.join(' + ');
+  if (mode === 'sysprep-oobe') {
+    return createGate(
+      'network',
+      8,
+      name,
+      'PASS',
+      0,
+      `Network is ONLINE (${detail}). Optional to disconnect for Mode [1] (/oobe); temporary Store policy key will be deleted cleanly.`
+    );
+  }
+
+  const summary =
+    mode === 'audit-start'
+      ? `Network is ONLINE (${detail}). Locking Store AutoDownload=2 immediately to stop Store updates.`
+      : `Network is ONLINE (${detail}). Strongly recommended to disconnect before Mode [2] (/generalize) to prevent Store sync after removing AutoDownload=2.`;
+
+  return createGate(
+    'network',
+    8,
+    name,
+    'WARN',
+    0,
+    summary,
+    'Disconnect Ethernet/Wi-Fi before running Audit Start or Mode [2] (/generalize).'
+  );
+}
+
 export function evaluatePreflightGates(
   state: MachineState,
   mode: ScriptMode,
   appxMismatches: AppxMismatch[]
 ): GateResult[] {
-  const results: GateResult[] = [];
+  const isSysprep = mode !== 'audit-start';
+  const isGeneralize = mode === 'sysprep-generalize';
 
-  // Gate 1: Elevation & Interactive Context
-  if (!state.isAdmin) {
-    results.push({
-      id: 'context',
-      step: 1,
-      name: 'Elevation & Interactive Context',
-      status: 'BLOCK',
-      exitCode: 1,
-      summary: 'Non-elevated shell detected. Prompted UAC elevation required before continuing.',
-      remediation: 'Approve the [Y/N] UAC elevation prompt or launch via Run as administrator.',
-    });
-  } else if (state.isLocalSystem) {
-    results.push({
-      id: 'context',
-      step: 1,
-      name: 'Elevation & Interactive Context',
-      status: 'BLOCK',
-      exitCode: 1,
-      summary: 'Running under NT AUTHORITY\\SYSTEM breaks modern shell and AppX registration during Sysprep.',
-      remediation: 'Log into the interactive Audit Mode Administrator desktop and re-run.',
-    });
-  } else {
-    results.push({
-      id: 'context',
-      step: 1,
-      name: 'Elevation & Interactive Context',
-      status: 'PASS',
-      exitCode: 0,
-      summary: 'Elevated interactive Administrator session confirmed.',
-    });
-  }
-
-  // Gate 2: Offline Network Isolation
-  if (state.physicalNicUp || state.hasRoutedGateway) {
-    const reasons: string[] = [];
-    if (state.physicalNicUp) reasons.push('active physical NIC link');
-    if (state.hasRoutedGateway) reasons.push('routed default gateway (0.0.0.0/0 or ::/0)');
-    results.push({
-      id: 'network',
-      step: 2,
-      name: 'Offline Network Isolation',
-      status: 'BLOCK',
-      exitCode: mode === 'audit-start' ? 2 : 7,
-      summary: `Network connection detected (${reasons.join(' and ')}). Store sync risks 0x80073cf2.`,
-      remediation: 'Unplug Ethernet/USB-C dock, disable Wi-Fi (or enable Airplane Mode), and re-run.',
-    });
-  } else {
-    results.push({
-      id: 'network',
-      step: 2,
-      name: 'Offline Network Isolation',
-      status: 'PASS',
-      exitCode: 0,
-      summary: 'No active physical adapters or routed default gateways detected.',
-    });
-  }
-
-  // Gate 3: OS Edition & Upgrade Eligibility
-  if (state.editionId === 'Core') {
-    results.push({
-      id: 'edition',
-      step: 3,
-      name: 'OS Edition & Build Eligibility',
-      status: 'WARN',
-      exitCode: 0,
-      summary: `${state.osFamily} Home/Core (${state.osVersion}, Build ${state.buildNumber}) requires operator [Y/N] confirmation (exits 3 if declined): Windows Autopilot and Store AutoDownload GPO are unsupported.`,
-      remediation: 'Confirm [Y] only for non-Autopilot offline Home imaging, or upgrade to Pro/Enterprise/Education.',
-    });
-  } else if (state.upgradedOs && state.buildNumber < 14393) {
-    results.push({
-      id: 'edition',
-      step: 3,
-      name: 'OS Edition & Build Eligibility',
-      status: 'BLOCK',
-      exitCode: 3,
-      summary: `Upgraded OS detected on Build ${state.buildNumber}. Sysprep on upgraded images is unsupported prior to Windows 10 1607 (14393).`,
-      remediation: 'Rebuild the reference image from a clean Windows ISO.',
-    });
-  } else if (state.upgradedOs) {
-    results.push({
-      id: 'edition',
-      step: 3,
-      name: 'OS Edition & Build Eligibility',
-      status: 'WARN',
-      exitCode: 0,
-      summary: `${state.osFamily} ${state.editionId} (${state.osVersion}, Build ${state.buildNumber}) was in-place upgraded. Clean ISO is recommended.`,
-      remediation: 'Verify Setup\\Upgrade artifacts and prefer building from clean installation media.',
-    });
-  } else {
-    results.push({
-      id: 'edition',
-      step: 3,
-      name: 'OS Edition & Build Eligibility',
-      status: 'PASS',
-      exitCode: 0,
-      summary: `${state.osFamily} ${state.editionId} (${state.osVersion}, Build ${state.buildNumber}) verified.`,
-    });
-  }
-
-  // Gate 4: Audit State, Identity & Profiles
-  if (state.partOfDomain || state.azureAdJoined) {
-    const joinType = state.partOfDomain && state.azureAdJoined
-      ? 'Hybrid (Active Directory + Microsoft Entra ID)'
-      : state.partOfDomain
-        ? 'Active Directory domain'
-        : 'Microsoft Entra ID';
-    results.push({
-      id: 'audit-state',
-      step: 4,
-      name: 'Audit Mode, Workgroup & Profiles',
-      status: 'BLOCK',
-      exitCode: 4,
-      summary: `Device is joined to ${joinType}. Generalizing a joined device clones machine identity/certificates.`,
-      remediation: 'Keep the reference machine in a local Workgroup; join AD/Entra ID after OOBE via Autopilot.',
-    });
-  } else if (state.cleanupState !== 2) {
-    results.push({
-      id: 'audit-state',
-      step: 4,
-      name: 'Audit Mode, Workgroup & Profiles',
-      status: 'BLOCK',
-      exitCode: 4,
-      summary: `Prior incomplete Sysprep detected (CleanupState=${state.cleanupState}, expected 2).`,
-      remediation: 'Restore a clean VM snapshot or re-image from ISO; never re-run Sysprep on a broken state.',
-    });
-  } else if (
-    state.imageState === 'IMAGE_STATE_COMPLETE' ||
-    (mode === 'pre-sysprep' && state.auditBoot !== 1 && !state.imageState.includes('AUDIT'))
-  ) {
-    results.push({
-      id: 'audit-state',
-      step: 4,
-      name: 'Audit Mode, Workgroup & Profiles',
-      status: 'BLOCK',
-      exitCode: 4,
-      summary: `System is not in Audit Mode (AuditBoot=${state.auditBoot}, ImageState=${state.imageState}).`,
-      remediation: 'Enter Audit Mode from OOBE (Ctrl+Shift+F3) or redeploy a clean base image.',
-    });
-  } else if (state.strayProfiles.length > 0) {
-    results.push({
-      id: 'audit-state',
-      step: 4,
-      name: 'Audit Mode, Workgroup & Profiles',
-      status: 'WARN',
-      exitCode: 0,
-      summary: `Workgroup Audit Mode active, but extra profile folder(s) exist: ${state.strayProfiles.join(', ')}.`,
-      remediation: 'Delete unused local accounts via sysdm.cpl -> User Profiles before capturing.',
-    });
-  } else {
-    results.push({
-      id: 'audit-state',
-      step: 4,
-      name: 'Audit Mode, Workgroup & Profiles',
-      status: 'PASS',
-      exitCode: 0,
-      summary: `Workgroup Audit Mode verified (AuditBoot=${state.auditBoot}, CleanupState=2, ${state.imageState}).`,
-    });
-  }
-
-  // Gate 5: BitLocker / Device Encryption (0x80310039)
-  if (state.bitLockerStatus !== 'FullyDecrypted') {
-    results.push({
-      id: 'bitlocker',
-      step: 5,
-      name: 'BitLocker / Device Encryption (0x80310039)',
-      status: 'BLOCK',
-      exitCode: 3,
-      summary: `Fixed volume encryption state is ${state.bitLockerStatus}. BdeSysprep.dll will fail with 0x80310039.`,
-      remediation: 'Run manage-bde -off %SystemDrive% and wait until Conversion Status is Fully Decrypted (0.0%).',
-    });
-  } else {
-    results.push({
-      id: 'bitlocker',
-      step: 5,
-      name: 'BitLocker / Device Encryption (0x80310039)',
-      status: 'PASS',
-      exitCode: 0,
-      summary: 'All fixed volumes report FullyDecrypted (0.0%) with Protection Off.',
-    });
-  }
-
-  // Gate 6: Servicing Locks, Reboot & Disk Space
-  if (state.freeSpaceGb < 5) {
-    results.push({
-      id: 'servicing',
-      step: 6,
-      name: 'Servicing, Reboots & Disk Space',
-      status: 'BLOCK',
-      exitCode: 5,
-      summary: `Insufficient free space on system volume (${state.freeSpaceGb.toFixed(1)} GB; minimum 5.0 GB required).`,
-      remediation: 'Free at least 5 GB on the OS partition before servicing or generalizing.',
-    });
-  } else if (state.servicingActive || state.rebootPending) {
-    const issue = state.servicingActive
-      ? 'TiWorker / TrustedInstaller actively running'
-      : 'CBS or Windows Update pending reboot key present';
-    results.push({
-      id: 'servicing',
-      step: 6,
-      name: 'Servicing, Reboots & Disk Space',
-      status: mode === 'pre-sysprep' ? 'BLOCK' : 'WARN',
-      exitCode: mode === 'pre-sysprep' ? 5 : 0,
-      summary: `${issue} (${state.freeSpaceGb.toFixed(1)} GB free).`,
-      remediation: 'Allow servicing to finish and reboot in Audit Mode offline before running Sysprep.',
-    });
-  } else if (state.pendingFileRenameOps) {
-    results.push({
-      id: 'servicing',
-      step: 6,
-      name: 'Servicing, Reboots & Disk Space',
-      status: 'WARN',
-      exitCode: 0,
-      summary: `PendingFileRenameOperations entries exist (${state.freeSpaceGb.toFixed(1)} GB free).`,
-      remediation: 'Reboot once in Audit Mode offline so staged driver/MSI files commit cleanly.',
-    });
-  } else {
-    results.push({
-      id: 'servicing',
-      step: 6,
-      name: 'Servicing, Reboots & Disk Space',
-      status: 'PASS',
-      exitCode: 0,
-      summary: `Servicing idle, no pending reboots, ${state.freeSpaceGb.toFixed(1)} GB free.`,
-    });
-  }
-
-  // Gate 7: Store AppX Provisioning Parity (0x80073cf2)
-  if (appxMismatches.length > 0) {
-    results.push({
-      id: 'appx',
-      step: 7,
-      name: 'Store AppX Provisioning Parity (0x80073cf2)',
-      status: mode === 'pre-sysprep' ? 'BLOCK' : 'WARN',
-      exitCode: mode === 'pre-sysprep' ? 6 : 0,
-      summary: `${appxMismatches.length} per-user AppX package mismatch(es) detected (KB2769827).`,
-      remediation: appxMismatches[0].remediationCommand,
-    });
-  } else {
-    results.push({
-      id: 'appx',
-      step: 7,
-      name: 'Store AppX Provisioning Parity (0x80073cf2)',
-      status: 'PASS',
-      exitCode: 0,
-      summary: 'All user-installed Store AppX packages align with the provisioned OS baseline.',
-    });
-  }
-
-  // Gate 8: Endpoint Security Agents & Firmware/TPM Readiness
-  if (state.thirdPartyAv.length > 0) {
-    results.push({
-      id: 'security',
-      step: 8,
-      name: 'Endpoint Agents & Firmware / TPM',
-      status: mode === 'pre-sysprep' ? 'BLOCK' : 'WARN',
-      exitCode: mode === 'pre-sysprep' ? 5 : 0,
-      summary: `Third-party security agent(s) detected: ${state.thirdPartyAv.join(', ')}. Risk of cloned agent UUIDs.`,
-      remediation: 'Uninstall third-party AV/EDR/RMM agents before capture; deploy post-OOBE via MDM.',
-    });
-  } else if (!state.secureBootEnabled || !state.has2023Cert || state.tpmSpecVersion !== '2.0' || !state.tpmReady) {
-    const notes: string[] = [];
-    if (!state.secureBootEnabled) notes.push('Secure Boot disabled');
-    if (!state.has2023Cert) notes.push('Windows UEFI CA 2023 missing in db');
-    if (state.tpmSpecVersion !== '2.0' || !state.tpmReady) {
-      notes.push(`TPM ${state.tpmSpecVersion} (Ready=${state.tpmReady})`);
-    }
-    results.push({
-      id: 'security',
-      step: 8,
-      name: 'Endpoint Agents & Firmware / TPM',
-      status: 'WARN',
-      exitCode: 0,
-      summary: `No third-party AV agents; firmware advisory: ${notes.join('; ')}.`,
-      remediation: 'Enable UEFI Native Secure Boot, enroll 2023 keys on target hardware, and initialize TPM 2.0.',
-    });
-  } else {
-    results.push({
-      id: 'security',
-      step: 8,
-      name: 'Endpoint Agents & Firmware / TPM',
-      status: 'PASS',
-      exitCode: 0,
-      summary: 'No third-party AV agents; UEFI Secure Boot (2023 CA) and TPM 2.0 Ready confirmed.',
-    });
-  }
-
-  return results;
+  return [
+    evaluateContextGate(state),
+    evaluateAuditStateGate(state, isGeneralize),
+    evaluateEditionGate(state),
+    evaluateServicingGate(state, isSysprep),
+    evaluateBitLockerGate(state, isSysprep),
+    evaluateAppxGate(appxMismatches, isGeneralize),
+    evaluateAutopilotGate(state, isSysprep, isGeneralize),
+    evaluateNetworkGate(state, mode),
+  ];
 }
 
 interface ErrorPatternDef {
@@ -545,14 +669,14 @@ const SYSPREP_ERROR_PATTERNS: ErrorPatternDef[] = [
     regex: /0x80073cf2|0x3cf2|not provisioned for all users/i,
     title: 'AppX Package Provisioning Mismatch (KB2769827)',
     cause: 'A Microsoft Store or sideloaded AppX package was installed or updated for a user profile without being provisioned for all users.',
-    remediation: 'Identify the PackageFullName in setuperr.log and run Remove-AppxPackage -AllUsers -Package "<PackageFullName>" (or Remove-AppxPackage on Windows 10 < 1809), plus Remove-AppxProvisionedPackage -Online if unwanted.',
+    remediation: 'For single-PC Autopilot Pre-Provisioning use Mode [1] (/oobe /shutdown). For Mode [2] (/generalize), run Remove-AppxPackage -AllUsers -Package "<PackageFullName>" (or Remove-AppxPackage on Windows 10 < 1809).',
     learnUrl: 'https://learn.microsoft.com/en-us/troubleshoot/windows-client/deployment/sysprep-fails-remove-or-update-store-apps',
   },
   {
     code: '0x80310039',
     regex: /0x80310039|BdeSysprep|BitLocker/i,
     title: 'BitLocker / Automatic Device Encryption Active',
-    cause: 'BdeSysprep.dll blocked generalization because a fixed volume is encrypted, waiting for activation, or only suspended.',
+    cause: 'BdeSysprep.dll blocked Sysprep because a fixed volume is encrypted, waiting for activation, or only suspended.',
     remediation: 'Run manage-bde -off %SystemDrive% from an elevated prompt and wait until Conversion Status reaches Fully Decrypted (0.0%) and Protection Off.',
     learnUrl: 'https://learn.microsoft.com/en-us/windows-server/administration/windows-commands/manage-bde-off',
   },

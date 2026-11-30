@@ -1,9 +1,28 @@
 # Changelog
 
-All notable changes to this project will be documented in this file.
+All notable changes to the Windows 10 & 11 Audit Mode & Sysprep repository are documented in this file.
 
 The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/),
 and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
+
+## [3.1.0] - 2026-11-30
+
+### Changed
+- **Adopted External `components/` Folder Architecture:** Replaced the duplicated dual standalone layout (`scripts/compatibility/` and `scripts/modules/`) with two unified `.cmd` orchestrators (`scripts/RUN-IMMEDIATELY-NO-INTERNET-AUDIT-MODE-START.cmd` and `scripts/Run-Sysprep.cmd`) that dot-source 10 single-source-of-truth PowerShell modules under `scripts/components/` while retaining full **Windows 10 (`1507`–`22H2`, LTSB/LTSC)** and **Windows 11 (`21H2`–`26H2+`)** 3-tier compatibility fallbacks.
+- **Signed `cmd.exe` UAC Elevation (Default `Yes` in 60s) & PowerShell 7 Auto-Detection:** Updated both `.cmd` launchers to auto-detect PowerShell 7 (`pwsh.exe`, with `/ForcePS5` opt-out to native 64-bit Windows PowerShell 5.1) and elevate in-memory via Microsoft-signed `C:\Windows\System32\cmd.exe /c call` (`choice.exe /T 60 /D Y`), eliminating both Mark-of-the-Web warnings and temporary `%TEMP%\elev_*.ps1` files.
+- **Console Session Guards, Automatic Windows Terminal Handoff & Default Logging:** Added `Write-ToolkitLog.ps1` (default UTF-8 No-BOM debug log + `Start-Transcript` in `logs\`, `/NoLog` opt-out), `Repair-ConsoleProgress.ps1` (`Win32ConsoleGuard` QuickEdit anti-pause, `Win32SleepGuard` idle-sleep prevention, `OSC 9;4` taskbar progress, alternate no-scroll screen buffer with `/AllowScroll` opt-out, key-flushed `ENTER`/`ESC` exit wait), automatic elevated Windows Terminal handoff (`/NoWT` opt-out), and `/NonInteractive` unattended pre-flight verification.
+
+### Added
+- **Dual Sysprep Reseal Mode Selection (`Run-Sysprep.cmd`):** Added interactive mode selection between **Mode `[1]` Reseal to OOBE Only (`/oobe /shutdown`)** *(Recommended for single-PC Windows Updates & OEM drivers before 5x Windows-key Autopilot Pre-Provisioning)* and **Mode `[2]` Generalize + OOBE (`/generalize /oobe /shutdown`)** *(Golden image capture to other hardware only, with pre-generalize cache cleanup and AppX / third-party AV / `GeneralizationState` hard blocks)*.
+- **Intune MDM Enrollment & Policy-Tattoo Hygiene (`Check-OsAndAuditState.ps1`, `Check-AutopilotReadiness.ps1`, `Lock-StorePolicy.ps1`):** Added `HKLM:\SOFTWARE\Microsoft\Enrollments` MDM hard-gate checks alongside `dsregcmd /status`, WSUS / Windows Update / Telemetry policy-tattoo warnings, WinRE status (`reagentc /info`), Offline Autopilot JSON detection, `Win32_Battery` AC power warning, and verified removal of both `AutoDownload` and the empty `WindowsStore` parent policy key before Sysprep.
+- **Consolidated 2-Page Vector Technician Reference Guide PDF (`doc/Windows11_AuditMode_Sysprep_Guide.pdf`):** Generated a crisp 2-page Technician Reference Guide PDF featuring an executive technician summary, script & CLI switch tables, Windows 10/11 compatibility coverage, a zero-overflow vector SVG execution flowchart, and clickable official Microsoft Learn links (also available for direct download in the web console).
+- **Updated Interactive Web Console & Unit Tests:** Added Mode `[1]` (OOBE Only / Autopilot) vs. Mode `[2]` (Generalize + OOBE) simulation, Intune MDM enrollment / battery / policy-tattoo controls, `components/` file explorer, and direct Technician Guide PDF download.
+
+### Fixed
+- **Audit-Mode Hard Gate Before Any Registry Write (`RUN-IMMEDIATELY-NO-INTERNET-AUDIT-MODE-START.cmd`):** Moved Audit Mode, `LOCAL SYSTEM`, `CleanupState`, AD, Entra ID, and Intune MDM hard checks ahead of `Set-StoreAutoDownloadLock` so accidentally running the Start script on a live or enrolled desktop PC aborts with exit code `2` and zero registry modifications.
+- **Close Open Sysprep GUI Before CLI Execution (`Run-Sysprep.cmd`):** Gracefully closes any open Audit Mode Sysprep GUI window before invoking CLI `sysprep.exe` per Microsoft Learn requirements.
+- **PowerShell 7 `Appx` Compatibility Hygiene (`Common-Helpers.ps1`, `Check-AppxParity.ps1`):** Safely imports `Appx` with `-UseWindowsPowerShell -DisableNameChecking` under PS 7, guards deserialized properties under StrictMode 2.0, disposes `WinPSCompatSession`, and cleans `%TEMP%\remoteIpMoProxy_*` artifacts in `finally` and prior to `/generalize`.
+- **Zero-Exit `sysprep.exe` Error Dialog Detection (`Decode-SysprepErrors.ps1`):** Preserved both `sysprep.exe` exit-code validation and newly written `Panther\setuperr.log` inspection (exit code `9` if `sysprep.exe` returns `0` after logging fatal errors).
 
 ## [3.0.0] - 2026-11-29
 
@@ -31,53 +50,28 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Fixed
 - **Fatal PowerShell 5.0/5.1 `ParserError`:** Moved top-level `param(...)` blocks above `Set-StrictMode -Version 2.0` in `scripts/modules/Invoke-AuditSysprepChecks.ps1` and `scripts/modules/Decode-SysprepErrors.ps1` per Microsoft Learn `about_Scripts`.
-- **64-bit `Sysnative` Log Lookup Failure:** Normalized `\Sysnative\` to `\System32\` inside `Decode-SysprepErrors.ps1` and updated `Run-Sysprep.cmd` to pass `%WINDIR%\System32\Sysprep` to 64-bit `powershell.exe` (64-bit processes cannot resolve `%WINDIR%\Sysnative` per Microsoft Learn File System Redirector).
-- **Null-Value False-Pass in `Common-Helpers.ps1`:** Updated `Get-SafeProperty` to return `-DefaultValue` when an existing property has a `$null` value, preventing `[int]$null` from silently coercing to `0` (`FullyDecrypted` / `Protection Off`) in `Check-BitLocker.ps1`.
-- **StrictMode 2.0 Scalar `.Count` / Indexing in `Check-FirmwareAndSecurity.ps1`:** Wrapped `Win32_Tpm.SpecVersion` split output and `Get-SecureBootUEFI SetupMode` bytes in `@(...)` so single-element responses never throw `PropertyNotFoundException`.
-- **IPv4-Only `Get-NetRoute` Exception in `Check-OfflineNetwork.ps1`:** Filtered `0.0.0.0/0` and `::/0` via `Where-Object` instead of `-DestinationPrefix` array so hosts without an IPv6 default route do not trigger `ObjectNotFound` before `InterfaceIndex` correlation.
-- **`Win32_EncryptableVolume` Fixed-Volume Scope in `Check-BitLocker.ps1`:** Filtered Tier 2 CIM checks by official `VolumeType` (`0 = OperatingSystem`, `1 = FixedData`, excluding `2 = Removable`) with `DriveLetter` / `DeviceID` fallback, and added Windows 11 `24H2`/`25H2`/`26H2` residual encryption metadata remediation guidance.
-- **8.3 Short-Path `%TEMP%` Self-Deletion Guard in `Run-Sysprep.cmd`:** Resolved `%TEMP%` to its long path (`%%~fI`) before comparing against `!SCRIPT_DIR!`.
-- **AppX Provisioned Version Tracking in `Check-AppxParity.ps1`:** Retained the highest provisioned version per `DisplayName` and wrapped `Select-Object -Unique` in `@(...)`.
+- **64-bit `Sysnative` Log Lookup Failure:** Normalized `\Sysnative\` to `\System32\` inside `Decode-SysprepErrors.ps1` and updated `Run-Sysprep.cmd` to pass `%WINDIR%\System32\Sysprep` to 64-bit `powershell.exe`.
+- **Null-Value False-Pass in `Common-Helpers.ps1`:** Updated `Get-SafeProperty` to return `-DefaultValue` when an existing property has a `$null` value.
+- **StrictMode 2.0 Scalar `.Count` / Indexing:** Wrapped `Win32_Tpm.SpecVersion` split output and `Get-SecureBootUEFI SetupMode` bytes in `@(...)`.
+- **IPv4-Only `Get-NetRoute` Exception:** Filtered `0.0.0.0/0` and `::/0` via `Where-Object` instead of `-DestinationPrefix` array.
+- **`Win32_EncryptableVolume` Fixed-Volume Scope:** Filtered Tier 2 CIM checks by official `VolumeType` (`0 = OperatingSystem`, `1 = FixedData`).
+- **8.3 Short-Path `%TEMP%` Self-Deletion Guard:** Resolved `%TEMP%` to its canonical long path before cleanup.
 
 ## [2.0.0] - 2026-11-29
 
 ### Added
 - Full support for **all versions of Windows 10** (`1507`–`22H2`, Enterprise LTSC `2015`/`2016`/`2019`/`2021`) and **Windows 11** (`21H2`–`25H2`, Enterprise LTSC `2024`) across `x64`, `x86`, and `ARM64`.
-- Modular PowerShell 5.0 / 5.1 (`Set-StrictMode -Version 2.0`) engine under `scripts/modules/` (`Invoke-AuditSysprepChecks.ps1`, `Common-Helpers.ps1`, `Check-OfflineNetwork.ps1`, `Check-OsAndEdition.ps1`, `Check-AuditIdentity.ps1`, `Check-BitLocker.ps1`, `Check-ServicingAndDisk.ps1`, `Check-AppxParity.ps1`, `Check-FirmwareAndSecurity.ps1`, and `Decode-SysprepErrors.ps1`) enforcing strict 1:1 parity across both `.cmd` entrypoints.
-- Automated offline network verification in `Run-Sysprep.cmd` (matching the Start script) with `InterfaceIndex` default-route correlation and local-only Hyper-V/WSL virtual switch filtering.
-- Microsoft Entra ID (`dsregcmd /status` `AzureAdJoined` / `WorkplaceJoined`) verification in both scripts.
-- 3-tier locale-independent BitLocker check (`Get-BitLockerVolume` -> `Win32_EncryptableVolume` CIM -> `manage-bde -status <FixedDrive>:`) scoped strictly to fixed volumes so BitLocker To Go USB drives never cause false blocks.
-- In-place OS upgrade eligibility verification (`HKLM\SYSTEM\Setup\Upgrade`: blocks builds `< 14393` per Microsoft Learn, warns on `>= 14393`).
-- Temporary `CloudContent\DisableWindowsConsumerFeatures = 1` lock during Audit Mode (removed cleanly by `Run-Sysprep.cmd` before generalization).
-- Accurate TPM specification version check (`Win32_Tpm.SpecVersion`) distinguishing TPM `1.2` from `2.0`, plus `UEFICA2023Status` servicing registry reporting.
-- `0x80070002` decoding and `%WINDIR%\Panther\setuperr.log` fallback in `Decode-SysprepErrors.ps1`, plus accurate `1,001`-time rearm limit notes for Windows 10/11.
-
-### Fixed
-- Fixed Stage 0 UAC elevation bug where `%errorlevel%` inside a parenthesized block evaluated stale exit codes instead of `!errorlevel!`; switched elevation detection to `fltmc >nul 2>&1` (with `net session` fallback), protected `%~f0` paths containing `!`, and anchored working directories via `pushd`.
-- Fixed `Set-StrictMode -Version 2.0` crashes on Windows 10 `1507`–`2004` where `DisplayVersion` is absent (now falls back to `ReleaseId` -> `CurrentBuildNumber`) and guarded `CleanupState`, `GeneralizationState`, and AppX package properties on LTSC and early Windows 10 builds.
-- Fixed KB2769827 remediation syntax on Windows 10 builds `< 17763` (`1507`–`1803`) where `Remove-AppxPackage -AllUsers` is unavailable.
-- Fixed hardcoded `C:\Users` and `C:` paths to use `%SystemDrive%` dynamically and guarded `%TEMP%` cleanup against deleting the script's own directory.
-- Excluded both `Windows Defender` and `Microsoft Defender Antivirus` in `SecurityCenter2\AntivirusProduct` checks.
-
-### Changed
-- Changed Windows Home/Core edition handling to a clear `[WARN]` + `[Y/N]` confirmation gate documenting Windows Autopilot and `AutoDownload` Group Policy limitations while permitting non-Autopilot Sysprep workflows.
-- Updated `.gitignore` to exclude local workspace scratch attachments from version control.
-- Synchronized `README.md` with the v2.0.0 modular layout, Windows 10/11 compatibility matrix, exit code tables, Mermaid flowchart, and official Microsoft Learn references.
+- Modular PowerShell 5.0 / 5.1 (`Set-StrictMode -Version 2.0`) pre-flight parity engine, correlated offline network checks, Entra ID verification, 3-tier BitLocker checks, in-place upgrade checks, TPM `SpecVersion` checks, and `0x80070002` decoding.
 
 ## [1.2.0] - 2026-11-29
 
 ### Added
-- Prompted User Account Control (UAC) elevation (`[Y/N]`, 60-second timeout defaulting to `No`) instead of silent auto-elevation.
-- `README.md` with Shields.io badges, architecture/timeout tables, Mermaid flowchart, and Microsoft Learn references.
-- Automated `setuperr.log` HRESULT diagnosis (`0x80073cf2`, `0x80310039`, `0x80070005`, `0x80070020`, `0xC004D307`).
-
-### Changed
-- Enforced `Set-StrictMode -Version 2.0` across all embedded PowerShell 5.1 blocks.
+- Prompted User Account Control (UAC) elevation, `README.md` with badges and flowchart, and automated `setuperr.log` HRESULT diagnosis.
 
 ## [1.1.0] - 2026-11-28
 
 ### Added
-- Physical network adapter + default gateway check, BitLocker `FullyDecrypted` verification, and `Get-AppxPackage` vs. `Get-AppxProvisionedPackage` parity gate.
+- Physical network adapter + default gateway check, BitLocker `FullyDecrypted` verification, and AppX provisioning parity gate.
 
 ## [1.0.0] - 2026-11-28
 

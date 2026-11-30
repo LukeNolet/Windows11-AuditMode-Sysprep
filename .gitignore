@@ -16,10 +16,11 @@ Thumbs.db
 Desktop.ini
 .DS_Store
 
-# Capture and build scratch directories
-/logs/
+# Capture, dependencies, and build scratch directories
+logs/
 /output/
 /dist/
+node_modules/
 
 # Local AI instructions, handover notes, and workspace attachments (never sync to GitHub)
 /.aistudio/
