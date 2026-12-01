@@ -51,7 +51,7 @@ const REPO_FILES: RepoFile[] = [
   {
     key: 'start',
     group: 'Orchestrators',
-    label: 'Audit Mode Start Orchestrator (v3.2.0)',
+    label: 'Audit Mode Start Orchestrator (v3.3.0)',
     path: 'RUN-IMMEDIATELY-NO-INTERNET-AUDIT-MODE-START.cmd',
     expectedEncoding: 'ASCII CRLF',
     content: startScriptRaw,
@@ -59,7 +59,7 @@ const REPO_FILES: RepoFile[] = [
   {
     key: 'sysprep',
     group: 'Orchestrators',
-    label: 'Run-Sysprep Orchestrator (v3.2.0)',
+    label: 'Run-Sysprep Orchestrator (v3.3.0)',
     path: 'Run-Sysprep.cmd',
     expectedEncoding: 'ASCII CRLF',
     content: sysprepScriptRaw,
@@ -234,7 +234,7 @@ export const ScriptWorkbenchView: React.FC = () => {
               onChange={(e) => setActiveKey(e.target.value as FileKey)}
               className="rounded-md border border-slate-300 bg-white px-3 py-1.5 font-mono text-xs text-slate-900 focus:border-[#0067B8] focus:outline-none"
             >
-              <optgroup label="Orchestrators (.cmd) — v3.2.0">
+              <optgroup label="Orchestrators (.cmd) — v3.3.0">
                 {REPO_FILES.filter((f) => f.group === 'Orchestrators').map((file) => (
                   <option key={file.key} value={file.key}>
                     {file.path}
@@ -261,7 +261,7 @@ export const ScriptWorkbenchView: React.FC = () => {
 
         <div className="flex flex-wrap items-center gap-2">
           <a
-            href="/docs/Windows11_AuditMode_Sysprep_Guide.pdf"
+            href="/Windows11_AuditMode_Sysprep_Guide.pdf"
             download="Windows11_AuditMode_Sysprep_Guide.pdf"
             className="inline-flex items-center gap-1.5 rounded-md border border-slate-200 bg-white px-3 py-1.5 text-xs font-medium text-slate-700 whitespace-nowrap hover:bg-slate-50 transition-colors"
           >

@@ -1,6 +1,6 @@
 # ============================================================================
 # Component : AuditMode-SysprepReseal
-# Version   : 3.2.0
+# Version   : 3.3.0
 # Requires  : Windows PowerShell 5.1 or PowerShell 7.x, Set-StrictMode 2.0 safe
 # Depends on: every other component embedded in Run-Sysprep.cmd
 # Purpose   : Entry point of the Sysprep reseal tool. Six read-only checks, then
@@ -90,13 +90,13 @@ function Invoke-SysprepReseal {
         }
         if ($servState.RebootPending) {
             $hardBlockers++
-            Write-ToolkitLog ('[BLOCKER] Pending reboot detected (Component-Based Servicing=' + $servState.PendingCbs + ', Windows Update=' + $servState.PendingWu + ', pending.xml=' + $servState.PendingXml + ').') 'Red'
+            Write-ToolkitLog ('[BLOCKER] Pending restart detected: ' + ($servState.PendingReasons -join '; ') + '.') 'Red'
             Write-ToolkitLog '          Reboot once in Audit Mode to finish installing updates/drivers, then re-run Run-Sysprep.cmd.' 'Yellow'
         } elseif (@($servState.ActiveLocks).Count -gt 0) {
             $hardBlockers++
             Write-ToolkitLog ('[BLOCKER] Active servicing process running: ' + ($servState.ActiveLocks -join ', ') + '. Wait for completion.') 'Red'
         } else {
-            Write-ToolkitLog '[PASS] No pending restart (Component-Based Servicing, Windows Update, pending.xml) and no DISM or TiWorker process running.' 'Green'
+            Write-ToolkitLog '[PASS] No pending restart (Component-Based Servicing, Windows Update, pending.xml, computer rename) and no DISM or TiWorker process running.' 'Green'
         }
         if ($servState.HasPendingFileRename) {
             Write-ToolkitLog '[WARN] Non-empty PendingFileRenameOperations detected. Consider rebooting once in Audit Mode so staged files commit.' 'Yellow'
@@ -198,7 +198,7 @@ function Invoke-SysprepReseal {
             $exitCode = 0
         } else {
             Write-Host ''
-            Write-Host 'Select Sysprep Reseal Mode (Microsoft Learn Verified):' -ForegroundColor Cyan
+            Write-Host 'Select the Sysprep reseal mode:' -ForegroundColor Cyan
             Write-Host '  [1] Reseal to OOBE ONLY  (/oobe /shutdown)            [RECOMMENDED for this PC -> Autopilot Pre-Provisioning]' -ForegroundColor Green
             Write-Host '      Keeps installed updates & drivers intact, avoids 0x80073cf2, boots straight to OOBE (press Win x5 to pre-provision).' -ForegroundColor Gray
             Write-Host '  [2] Generalize + OOBE    (/generalize /oobe /shutdown) [ONLY for golden image capture to OTHER hardware]' -ForegroundColor Yellow
@@ -218,8 +218,8 @@ function Invoke-SysprepReseal {
                 Write-Host ''
                 Write-ToolkitLog '[CONFIRM] Mode [1] removes the temporary Store policy lock, runs sysprep.exe /oobe /shutdown' 'Yellow'
                 Write-ToolkitLog '          and shuts this PC down. It starts at the OOBE screen next time.' 'Yellow'
-                Set-ToolkitActivityWaiting -Waiting $true
-                try { $ok1 = Read-ToolkitTypedConfirmation -Word 'SYSPREP' -Prompt 'Type SYSPREP and press ENTER to reseal (anything else cancels)' } finally { Set-ToolkitActivityWaiting -Waiting $false }
+                # Read-ToolkitTypedConfirmation sets the "waiting for input" state itself (Toolkit-Confirm 1.0.1)
+                $ok1 = Read-ToolkitTypedConfirmation -Word 'SYSPREP' -Prompt 'Type SYSPREP and press ENTER to reseal (anything else cancels)'
                 if ($ok1) {
                     $sysprepArgs = '/oobe /shutdown'
                     $modeLabel   = 'Reseal to OOBE ONLY (/oobe /shutdown)'
@@ -256,8 +256,7 @@ function Invoke-SysprepReseal {
                     Write-Host ''
                     Write-ToolkitLog '[CONFIRM] Mode [2] removes the machine SID and all device instances, clears the update cache,' 'Yellow'
                     Write-ToolkitLog '          %TEMP%, %WINDIR%\Temp and old Panther logs, then generalizes and shuts down. This cannot be undone.' 'Yellow'
-                    Set-ToolkitActivityWaiting -Waiting $true
-                    try { $ok2 = Read-ToolkitTypedConfirmation -Word 'GENERALIZE' -Prompt 'Type GENERALIZE and press ENTER to continue (anything else cancels)' } finally { Set-ToolkitActivityWaiting -Waiting $false }
+                    $ok2 = Read-ToolkitTypedConfirmation -Word 'GENERALIZE' -Prompt 'Type GENERALIZE and press ENTER to continue (anything else cancels)'
                     if ($ok2) {
                         $sysprepArgs  = '/generalize /oobe /shutdown'
                         $modeLabel    = 'Generalize + OOBE (/generalize /oobe /shutdown)'

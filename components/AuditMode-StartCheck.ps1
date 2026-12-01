@@ -1,6 +1,6 @@
 # ============================================================================
 # Component : AuditMode-StartCheck
-# Version   : 3.2.0
+# Version   : 3.3.0
 # Requires  : Windows PowerShell 5.1 or PowerShell 7.x, Set-StrictMode 2.0 safe
 # Depends on: every other component embedded in
 #             RUN-IMMEDIATELY-NO-INTERNET-AUDIT-MODE-START.cmd

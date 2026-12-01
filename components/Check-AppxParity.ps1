@@ -1,6 +1,6 @@
 # ============================================================================
 # Component : Check-AppxParity
-# Version   : 3.2.0
+# Version   : 3.3.0
 # Requires  : Windows PowerShell 5.1 or PowerShell 7.x, Set-StrictMode 2.0 safe
 # Depends on: components/shared/Toolkit-SafeHelpers.ps1, Toolkit-Log.ps1
 # Purpose   : Build-aware Store AppX provisioning parity check (0x80073cf2 / KB2769827)

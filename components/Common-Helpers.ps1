@@ -1,6 +1,6 @@
 # ============================================================================
 # Component : Common-Helpers
-# Version   : 3.2.0
+# Version   : 3.3.0
 # Requires  : Windows PowerShell 5.1 or PowerShell 7.x, Set-StrictMode 2.0 safe
 # Depends on: components/shared/Toolkit-SafeHelpers.ps1, Toolkit-Log.ps1
 # Purpose   : Shared StrictMode 2.0 utilities for Windows 10 & 11 Audit Mode / Sysprep

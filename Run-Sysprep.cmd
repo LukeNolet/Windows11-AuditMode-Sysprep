@@ -3,7 +3,7 @@ setlocal EnableExtensions DisableDelayedExpansion
 :: ============================================================================
 :: Windows 10/11 Sysprep Reseal Tool - run last, asks you to type SYSPREP or GENERALIZE
 :: File    : Run-Sysprep.cmd (standalone, no other files needed)
-:: Version : 3.2.0
+:: Version : 3.3.0
 :: Runtime : PowerShell 7.x when installed, else Windows PowerShell 5.1 (/ForcePS5)
 :: Help    : Run-Sysprep.cmd /?
 :: Source  : the PowerShell below is generated from components\ by
@@ -11,8 +11,8 @@ setlocal EnableExtensions DisableDelayedExpansion
 :: ============================================================================
 :: ---- TOOL CONFIG (read by the shared launcher block below) ---------------
 set "TOOL_NAME=Windows 10/11 Sysprep Reseal Tool"
-set "TOOL_VERSION=3.2.0"
-set "TOOL_TITLE=Windows 10/11 Sysprep Reseal Tool v3.2.0"
+set "TOOL_VERSION=3.3.0"
+set "TOOL_TITLE=Windows 10/11 Sysprep Reseal Tool v3.3.0"
 set "TOOL_ADMIN_REASON=Administrator rights are needed to check Sysprep readiness, BitLocker and"
 set "TOOL_ADMIN_REASON2=Store app parity, and to run sysprep.exe."
 set "TOOL_UAC_DEFAULT=Y"
@@ -1984,10 +1984,100 @@ function Stop-ToolkitLog {
 }
 # <<< COMPONENT components/shared/Toolkit-Log.ps1
 
+# >>> COMPONENT components/shared/Toolkit-PendingReboot.ps1
+# ============================================================================
+# Component : Toolkit-PendingReboot
+# Version   : 1.1.0
+# Requires  : Windows PowerShell 5.1 or PowerShell 7.x, Set-StrictMode 2.0 safe
+# Depends on: core/Toolkit-SafeHelpers.ps1 1.1.0 (Test-ToolkitRegistryKey, so a
+#             32-bit host sees the 64-bit servicing keys)
+# Purpose   : One shared answer to "does Windows need a restart before we do
+#             more servicing?".
+#               Get-ToolkitPendingReboot [-IncludeFirmware]
+#             RebootPending is $true only for signals that really mean the
+#             servicing stack or Windows Update is waiting for a restart:
+#               - CBS RebootPending / RebootInProgress / PackagesPending keys
+#               - Windows Update Auto Update\RebootRequired key
+#               - %SystemRoot%\WinSxS\pending.xml
+#               - a pending computer rename
+#               - (-IncludeFirmware) a firmware device reporting
+#                 ConfigManagerErrorCode 14 (CM_PROB_NEED_RESTART)
+#             PendingFileRenameOperations is reported separately and does NOT
+#             set RebootPending: many installers and antivirus products leave
+#             entries there permanently, so on its own it causes false alarms.
+#             ActiveServicing lists servicing processes that are running now
+#             (TiWorker, TrustedInstaller, dism, DismHost).
+# Source    : Merged from Get-PendingRebootAndServicingState (Audit Mode),
+#             Test-PendingRebootAndFirmwareGate (Secure Boot) and
+#             Test-DiskAndReboot (System Repair Toolkit).
+# ============================================================================
+Set-StrictMode -Version 2.0
+
+function Get-ToolkitPendingReboot {
+    [CmdletBinding()]
+    param(
+        [Parameter(Mandatory = $false)]
+        [switch]$IncludeFirmware
+    )
+    $reasons = New-Object System.Collections.Generic.List[string]
+    $cbs = 'HKLM:\SOFTWARE\Microsoft\Windows\CurrentVersion\Component Based Servicing'
+    foreach ($k in @('RebootPending', 'RebootInProgress', 'PackagesPending')) {
+        if (Test-ToolkitRegistryKey -Path ($cbs + '\' + $k)) { $reasons.Add('Component Based Servicing: ' + $k) }
+    }
+    if (Test-ToolkitRegistryKey -Path 'HKLM:\SOFTWARE\Microsoft\Windows\CurrentVersion\WindowsUpdate\Auto Update\RebootRequired') {
+        $reasons.Add('Windows Update: RebootRequired')
+    }
+    try {
+        if (Test-Path -LiteralPath (Join-Path $env:SystemRoot 'WinSxS\pending.xml')) { $reasons.Add('WinSxS\pending.xml present') }
+    } catch {}
+
+    try {
+        $active = (Get-ItemProperty -LiteralPath 'HKLM:\SYSTEM\CurrentControlSet\Control\ComputerName\ActiveComputerName' -Name ComputerName -ErrorAction Stop).ComputerName
+        $next   = (Get-ItemProperty -LiteralPath 'HKLM:\SYSTEM\CurrentControlSet\Control\ComputerName\ComputerName' -Name ComputerName -ErrorAction Stop).ComputerName
+        if (-not [string]::IsNullOrEmpty($next) -and $active -ne $next) { $reasons.Add('Computer rename pending (' + $active + ' -> ' + $next + ')') }
+    } catch {}
+
+    $firmwarePending = $false
+    if ($IncludeFirmware) {
+        try {
+            foreach ($d in @(Get-CimInstance -ClassName Win32_PnPEntity -Filter "PNPClass='Firmware'" -OperationTimeoutSec 30 -ErrorAction Stop)) {
+                $p = $d.PSObject.Properties['ConfigManagerErrorCode']
+                if ($null -ne $p -and $null -ne $p.Value -and [int]$p.Value -eq 14) { $firmwarePending = $true }
+            }
+        } catch {}
+        if ($firmwarePending) { $reasons.Add('Firmware device needs a restart (ConfigManagerErrorCode 14)') }
+    }
+
+    $pfroCount = 0
+    try {
+        $sm = Get-ItemProperty -LiteralPath 'HKLM:\SYSTEM\CurrentControlSet\Control\Session Manager' -ErrorAction Stop
+        foreach ($name in @('PendingFileRenameOperations', 'PendingFileRenameOperations2')) {
+            $p = $sm.PSObject.Properties[$name]
+            if ($null -ne $p -and $null -ne $p.Value) {
+                $pfroCount += @($p.Value | Where-Object { -not [string]::IsNullOrWhiteSpace([string]$_) }).Count
+            }
+        }
+    } catch {}
+
+    $activeServicing = New-Object System.Collections.Generic.List[string]
+    foreach ($n in @('TiWorker', 'TrustedInstaller', 'dism', 'DismHost')) {
+        if (@(Get-Process -Name $n -ErrorAction SilentlyContinue).Count -gt 0) { $activeServicing.Add($n) }
+    }
+
+    return [PSCustomObject]@{
+        RebootPending          = ($reasons.Count -gt 0)
+        Reasons                = [string[]]$reasons.ToArray()
+        FirmwarePending        = $firmwarePending
+        PendingFileRenameCount = $pfroCount
+        ActiveServicing        = [string[]]$activeServicing.ToArray()
+    }
+}
+# <<< COMPONENT components/shared/Toolkit-PendingReboot.ps1
+
 # >>> COMPONENT components/Common-Helpers.ps1
 # ============================================================================
 # Component : Common-Helpers
-# Version   : 3.2.0
+# Version   : 3.3.0
 # Requires  : Windows PowerShell 5.1 or PowerShell 7.x, Set-StrictMode 2.0 safe
 # Depends on: components/shared/Toolkit-SafeHelpers.ps1, Toolkit-Log.ps1
 # Purpose   : Shared StrictMode 2.0 utilities for Windows 10 & 11 Audit Mode / Sysprep
@@ -2068,9 +2158,10 @@ function Clear-Ps7AppxProxyTemp {
 # >>> COMPONENT components/Check-OsAndAuditState.ps1
 # ============================================================================
 # Component : Check-OsAndAuditState
-# Version   : 3.2.0
+# Version   : 3.3.0
 # Requires  : Windows PowerShell 5.1 or PowerShell 7.x, Set-StrictMode 2.0 safe
-# Depends on: components/shared/Toolkit-SafeHelpers.ps1, Toolkit-Log.ps1
+# Depends on: components/shared/Toolkit-SafeHelpers.ps1, Toolkit-Log.ps1,
+#             Toolkit-PendingReboot.ps1 (Get-PendingRebootAndServicingState)
 # Purpose   : Windows 10/11 OS, Audit Mode, AD/Entra/Intune MDM & Servicing checks
 # ============================================================================
 Set-StrictMode -Version 2.0
@@ -2227,24 +2318,18 @@ function Get-EntraAndMdmEnrollmentState {
 }
 
 function Get-PendingRebootAndServicingState {
-    $pendingCbs = Test-Path -LiteralPath 'HKLM:\SOFTWARE\Microsoft\Windows\CurrentVersion\Component Based Servicing\RebootPending'
-    $pendingWu  = Test-Path -LiteralPath 'HKLM:\SOFTWARE\Microsoft\Windows\CurrentVersion\WindowsUpdate\Auto Update\RebootRequired'
-    $pendingXml = Test-Path -LiteralPath (Join-Path $env:SystemRoot 'WinSxS\pending.xml')
-
-    $pfroRaw = Get-ToolkitRegValue -Path 'HKLM:\SYSTEM\CurrentControlSet\Control\Session Manager' -Name 'PendingFileRenameOperations' -DefaultValue $null
-    $pfroClean = @()
-    if ($null -ne $pfroRaw) {
-        $pfroClean = @($pfroRaw | Where-Object { -not [string]::IsNullOrWhiteSpace([string]$_) })
-    }
-    $hasPfro = ($pfroClean.Count -gt 0)
-
-    $activeLocks = @()
-    foreach ($procName in @('TiWorker', 'TrustedInstaller', 'dism', 'DismHost')) {
-        $found = @(Get-Process -Name $procName -ErrorAction SilentlyContinue)
-        if ($found.Count -gt 0) {
-            $activeLocks += $procName
-        }
-    }
+    # Pending restart and servicing locks come from the shared Get-ToolkitPendingReboot
+    # (components/shared/Toolkit-PendingReboot.ps1): CBS RebootPending / RebootInProgress /
+    # PackagesPending, Windows Update RebootRequired, WinSxS\pending.xml and a pending
+    # computer rename, read from the 64-bit registry view. PendingFileRenameOperations is only
+    # counted (it does not block). Free space on the system drive stays tool-local.
+    $pr = Get-ToolkitPendingReboot
+    $reasons = @($pr.Reasons)
+    $pendingCbs = (@($reasons | Where-Object { [string]$_ -like 'Component Based Servicing*' }).Count -gt 0)
+    $pendingWu  = (@($reasons | Where-Object { [string]$_ -like 'Windows Update*' }).Count -gt 0)
+    $pendingXml = (@($reasons | Where-Object { [string]$_ -like '*pending.xml*' }).Count -gt 0)
+    $hasPfro = ([int]$pr.PendingFileRenameCount -gt 0)
+    $activeLocks = @($pr.ActiveServicing)
 
     # Dynamic SystemDrive free space check (Tier 1 PSDrive -> Tier 2 .NET DriveInfo)
     $sysDrive = Get-SystemDriveRoot
@@ -2265,7 +2350,8 @@ function Get-PendingRebootAndServicingState {
     }
 
     return [PSCustomObject]@{
-        RebootPending        = ($pendingCbs -or $pendingWu -or $pendingXml)
+        RebootPending        = [bool]$pr.RebootPending
+        PendingReasons       = [string[]]$reasons
         PendingCbs           = $pendingCbs
         PendingWu            = $pendingWu
         PendingXml           = $pendingXml
@@ -2280,7 +2366,7 @@ function Get-PendingRebootAndServicingState {
 # >>> COMPONENT components/Check-AutopilotReadiness.ps1
 # ============================================================================
 # Component : Check-AutopilotReadiness
-# Version   : 3.2.0
+# Version   : 3.3.0
 # Requires  : Windows PowerShell 5.1 or PowerShell 7.x, Set-StrictMode 2.0 safe
 # Depends on: components/shared/Toolkit-SafeHelpers.ps1, Toolkit-Log.ps1
 # Purpose   : Edition, TPM 2.0/1.2, UEFI 2023, Policy Tattoos, WinRE, Users & AV
@@ -2504,7 +2590,7 @@ function Get-AutopilotPreProvisionReadiness {
 # >>> COMPONENT components/Check-OfflineNetwork.ps1
 # ============================================================================
 # Component : Check-OfflineNetwork
-# Version   : 3.2.0
+# Version   : 3.3.0
 # Requires  : Windows PowerShell 5.1 or PowerShell 7.x, Set-StrictMode 2.0 safe
 # Depends on: components/shared/Toolkit-SafeHelpers.ps1, Toolkit-Log.ps1
 # Purpose   : 3-tier correlated offline network verification
@@ -2618,7 +2704,7 @@ function Test-OfflineNetworkState {
 # >>> COMPONENT components/Check-BitLocker.ps1
 # ============================================================================
 # Component : Check-BitLocker
-# Version   : 3.2.0
+# Version   : 3.3.0
 # Requires  : Windows PowerShell 5.1 or PowerShell 7.x, Set-StrictMode 2.0 safe
 # Depends on: components/shared/Toolkit-SafeHelpers.ps1, Toolkit-Log.ps1
 # Purpose   : 3-tier locale-independent fixed-volume BitLocker check (0x80310039)
@@ -2767,7 +2853,7 @@ function Test-AllFixedVolumesDecrypted {
 # >>> COMPONENT components/Check-AppxParity.ps1
 # ============================================================================
 # Component : Check-AppxParity
-# Version   : 3.2.0
+# Version   : 3.3.0
 # Requires  : Windows PowerShell 5.1 or PowerShell 7.x, Set-StrictMode 2.0 safe
 # Depends on: components/shared/Toolkit-SafeHelpers.ps1, Toolkit-Log.ps1
 # Purpose   : Build-aware Store AppX provisioning parity check (0x80073cf2 / KB2769827)
@@ -2898,7 +2984,7 @@ function Get-AppxProvisioningMismatches {
 # >>> COMPONENT components/Lock-StorePolicy.ps1
 # ============================================================================
 # Component : Lock-StorePolicy
-# Version   : 3.2.0
+# Version   : 3.3.0
 # Requires  : Windows PowerShell 5.1 or PowerShell 7.x, Set-StrictMode 2.0 safe
 # Depends on: components/shared/Toolkit-SafeHelpers.ps1, Toolkit-Log.ps1
 # Purpose   : Temporary Store AutoDownload=2 lock & zero-tattoo cleanup for Intune
@@ -2961,7 +3047,7 @@ function Remove-StoreAutoDownloadLock {
 # >>> COMPONENT components/Decode-SysprepErrors.ps1
 # ============================================================================
 # Component : Decode-SysprepErrors
-# Version   : 3.2.0
+# Version   : 3.3.0
 # Requires  : Windows PowerShell 5.1 or PowerShell 7.x, Set-StrictMode 2.0 safe
 # Depends on: components/shared/Toolkit-SafeHelpers.ps1, Toolkit-Log.ps1
 # Purpose   : Panther setuperr.log HRESULT decoder & Mode [2] pre-generalize cleanup
@@ -3149,7 +3235,7 @@ function Invoke-PreGeneralizeCleanup {
 # >>> COMPONENT components/AuditMode-SysprepReseal.ps1
 # ============================================================================
 # Component : AuditMode-SysprepReseal
-# Version   : 3.2.0
+# Version   : 3.3.0
 # Requires  : Windows PowerShell 5.1 or PowerShell 7.x, Set-StrictMode 2.0 safe
 # Depends on: every other component embedded in Run-Sysprep.cmd
 # Purpose   : Entry point of the Sysprep reseal tool. Six read-only checks, then
@@ -3239,13 +3325,13 @@ function Invoke-SysprepReseal {
         }
         if ($servState.RebootPending) {
             $hardBlockers++
-            Write-ToolkitLog ('[BLOCKER] Pending reboot detected (Component-Based Servicing=' + $servState.PendingCbs + ', Windows Update=' + $servState.PendingWu + ', pending.xml=' + $servState.PendingXml + ').') 'Red'
+            Write-ToolkitLog ('[BLOCKER] Pending restart detected: ' + ($servState.PendingReasons -join '; ') + '.') 'Red'
             Write-ToolkitLog '          Reboot once in Audit Mode to finish installing updates/drivers, then re-run Run-Sysprep.cmd.' 'Yellow'
         } elseif (@($servState.ActiveLocks).Count -gt 0) {
             $hardBlockers++
             Write-ToolkitLog ('[BLOCKER] Active servicing process running: ' + ($servState.ActiveLocks -join ', ') + '. Wait for completion.') 'Red'
         } else {
-            Write-ToolkitLog '[PASS] No pending restart (Component-Based Servicing, Windows Update, pending.xml) and no DISM or TiWorker process running.' 'Green'
+            Write-ToolkitLog '[PASS] No pending restart (Component-Based Servicing, Windows Update, pending.xml, computer rename) and no DISM or TiWorker process running.' 'Green'
         }
         if ($servState.HasPendingFileRename) {
             Write-ToolkitLog '[WARN] Non-empty PendingFileRenameOperations detected. Consider rebooting once in Audit Mode so staged files commit.' 'Yellow'
@@ -3347,7 +3433,7 @@ function Invoke-SysprepReseal {
             $exitCode = 0
         } else {
             Write-Host ''
-            Write-Host 'Select Sysprep Reseal Mode (Microsoft Learn Verified):' -ForegroundColor Cyan
+            Write-Host 'Select the Sysprep reseal mode:' -ForegroundColor Cyan
             Write-Host '  [1] Reseal to OOBE ONLY  (/oobe /shutdown)            [RECOMMENDED for this PC -> Autopilot Pre-Provisioning]' -ForegroundColor Green
             Write-Host '      Keeps installed updates & drivers intact, avoids 0x80073cf2, boots straight to OOBE (press Win x5 to pre-provision).' -ForegroundColor Gray
             Write-Host '  [2] Generalize + OOBE    (/generalize /oobe /shutdown) [ONLY for golden image capture to OTHER hardware]' -ForegroundColor Yellow
@@ -3367,8 +3453,8 @@ function Invoke-SysprepReseal {
                 Write-Host ''
                 Write-ToolkitLog '[CONFIRM] Mode [1] removes the temporary Store policy lock, runs sysprep.exe /oobe /shutdown' 'Yellow'
                 Write-ToolkitLog '          and shuts this PC down. It starts at the OOBE screen next time.' 'Yellow'
-                Set-ToolkitActivityWaiting -Waiting $true
-                try { $ok1 = Read-ToolkitTypedConfirmation -Word 'SYSPREP' -Prompt 'Type SYSPREP and press ENTER to reseal (anything else cancels)' } finally { Set-ToolkitActivityWaiting -Waiting $false }
+                # Read-ToolkitTypedConfirmation sets the "waiting for input" state itself (Toolkit-Confirm 1.0.1)
+                $ok1 = Read-ToolkitTypedConfirmation -Word 'SYSPREP' -Prompt 'Type SYSPREP and press ENTER to reseal (anything else cancels)'
                 if ($ok1) {
                     $sysprepArgs = '/oobe /shutdown'
                     $modeLabel   = 'Reseal to OOBE ONLY (/oobe /shutdown)'
@@ -3405,8 +3491,7 @@ function Invoke-SysprepReseal {
                     Write-Host ''
                     Write-ToolkitLog '[CONFIRM] Mode [2] removes the machine SID and all device instances, clears the update cache,' 'Yellow'
                     Write-ToolkitLog '          %TEMP%, %WINDIR%\Temp and old Panther logs, then generalizes and shuts down. This cannot be undone.' 'Yellow'
-                    Set-ToolkitActivityWaiting -Waiting $true
-                    try { $ok2 = Read-ToolkitTypedConfirmation -Word 'GENERALIZE' -Prompt 'Type GENERALIZE and press ENTER to continue (anything else cancels)' } finally { Set-ToolkitActivityWaiting -Waiting $false }
+                    $ok2 = Read-ToolkitTypedConfirmation -Word 'GENERALIZE' -Prompt 'Type GENERALIZE and press ENTER to continue (anything else cancels)'
                     if ($ok2) {
                         $sysprepArgs  = '/generalize /oobe /shutdown'
                         $modeLabel    = 'Generalize + OOBE (/generalize /oobe /shutdown)'

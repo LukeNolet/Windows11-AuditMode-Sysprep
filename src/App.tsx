@@ -174,7 +174,7 @@ export function App() {
 
         <div className="hidden border-t border-slate-100 px-5 py-4 text-xs text-slate-500 lg:block">
           <p className="font-medium text-slate-700">Repository Baseline</p>
-          <p className="mt-1 font-mono tabular-nums">v3.2.0 · Modular Components</p>
+          <p className="mt-1 font-mono tabular-nums">v3.3.0 · Modular Components</p>
           <p className="mt-1">Win 10 &amp; 11 · Autopilot Safe</p>
         </div>
       </aside>
