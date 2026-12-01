@@ -1,0 +1,341 @@
+# ============================================================================
+# File      : tests/AuditMode.Tests.ps1
+# Requires  : Pester 5.3+, Windows PowerShell 5.1 or PowerShell 7.x
+# Purpose   : Unit tests for components\*.ps1 of the Audit Mode and Sysprep tools.
+#             Every call that would read or change the PC is mocked. The Store
+#             policy tests use a throw-away key under HKCU, never the real policy.
+# Run       : tests\Invoke-PesterTests.ps1
+# ============================================================================
+
+BeforeDiscovery {
+    $script:OnWindows = ([Environment]::OSVersion.Platform -eq 'Win32NT')
+}
+
+BeforeAll {
+    $root = Split-Path -Parent $PSScriptRoot
+    $comp = Join-Path $root 'components'
+    . (Join-Path $comp 'shared/Toolkit-SafeHelpers.ps1')
+    foreach ($f in @('Common-Helpers.ps1', 'Check-OsAndAuditState.ps1', 'Check-AppxParity.ps1',
+                     'Decode-SysprepErrors.ps1', 'Lock-StorePolicy.ps1', 'AuditMode-SysprepReseal.ps1')) {
+        . (Join-Path $comp $f)
+    }
+    $script:OnWindows = ([Environment]::OSVersion.Platform -eq 'Win32NT')
+    if ([string]::IsNullOrEmpty($env:SystemRoot)) { $env:SystemRoot = 'C:\Windows' }
+
+    # Console and log stubs (the real ones live in components\shared and draw on screen)
+    function Write-ToolkitLog { param($Message, $Color) }
+    function Write-StoreLockReminder { }
+    function Enter-ToolkitSessionGuards { param($AllowScroll, $NonInteractive) }
+    function Exit-ToolkitSessionGuards { param([switch]$NoReplay) }
+    function Initialize-ToolkitLog { param($PreferredDir, $Prefix, $FallbackFolderName) return '' }
+    function Stop-ToolkitLog { param($ExitCode) }
+    function Start-ToolkitActivity { param($Name, $TotalSteps) }
+    function Stop-ToolkitActivity { param($Result) }
+    function Set-ToolkitActivityStep { param($Step, $Label) }
+    function Set-ToolkitActivityWaiting { param($Waiting) }
+    function Set-ToolkitTaskbarProgress { param($State, $Percent) }
+    function Test-ToolkitFreeMemory { param($MinimumMB, $RecommendedMB, $Purpose) }
+    function Wait-ToolkitExitKey { param($PausedFlagPath) }
+    function Read-ToolkitTypedConfirmation { param($Word, $Prompt, $Details) return $false }
+    function Get-CimInstance { param($ClassName, $Namespace, $Filter, $ErrorAction) return @() }
+    function Get-AppxProvisionedPackage { param([switch]$Online, $ErrorAction) }
+    function Get-AppxPackage { param([switch]$AllUsers, $ErrorAction) }
+}
+
+Describe 'Test-IsInAuditMode' {
+    It 'returns <Expected> for ImageState <State> and AuditBoot <Boot>' -TestCases @(
+        @{ State = 'IMAGE_STATE_SPECIALIZE_RESEAL_TO_AUDIT'; Boot = 1; Expected = $true }
+        @{ State = 'IMAGE_STATE_SPECIALIZE_RESEAL_TO_AUDIT'; Boot = 0; Expected = $true }
+        @{ State = 'IMAGE_STATE_UNDEPLOYABLE'; Boot = 1; Expected = $true }
+        @{ State = 'IMAGE_STATE_UNDEPLOYABLE'; Boot = 0; Expected = $false }
+        @{ State = 'IMAGE_STATE_COMPLETE'; Boot = 1; Expected = $false }
+        @{ State = 'IMAGE_STATE_SPECIALIZE_RESEAL_TO_OOBE'; Boot = 0; Expected = $false }
+        @{ State = 'UNKNOWN'; Boot = 0; Expected = $false }
+    ) {
+        Test-IsInAuditMode -OsState ([pscustomobject]@{ ImageState = $State; AuditBoot = $Boot }) | Should -Be $Expected
+    }
+}
+
+Describe 'Test-SysprepSealedImageState' {
+    It 'treats <State> as sealed = <Expected>' -TestCases @(
+        @{ State = 'IMAGE_STATE_SPECIALIZE_RESEAL_TO_OOBE'; Expected = $true }
+        @{ State = 'IMAGE_STATE_GENERALIZE_RESEAL_TO_OOBE'; Expected = $true }
+        @{ State = 'IMAGE_STATE_SPECIALIZE_RESEAL_TO_AUDIT'; Expected = $false }
+        @{ State = 'IMAGE_STATE_COMPLETE'; Expected = $false }
+        @{ State = ''; Expected = $false }
+    ) {
+        Test-SysprepSealedImageState -ImageState $State | Should -Be $Expected
+    }
+}
+
+Describe 'Compare-VersionStrings' {
+    It 'compares <A> with <B> as <Expected>' -TestCases @(
+        @{ A = '1.2.3.4'; B = '1.2.3.4'; Expected = 0 }
+        @{ A = '1.10.0.0'; B = '1.9.0.0'; Expected = 1 }
+        @{ A = '1.2'; B = '1.2.0.1'; Expected = -1 }
+        @{ A = 'x.1'; B = '0.1'; Expected = 0 }
+    ) {
+        Compare-VersionStrings -VersionA $A -VersionB $B | Should -Be $Expected
+    }
+}
+
+Describe 'Test-AppxUserEntryInstalled' {
+    It 'reads object entries (Windows PowerShell)' {
+        Test-AppxUserEntryInstalled -Entry ([pscustomobject]@{ InstallState = 'Installed' }) | Should -BeTrue
+        Test-AppxUserEntryInstalled -Entry ([pscustomobject]@{ InstallState = 'Installed(pending removal)' }) | Should -BeTrue
+        Test-AppxUserEntryInstalled -Entry ([pscustomobject]@{ InstallState = 'Staged' }) | Should -BeFalse
+    }
+    It 'reads text entries (PowerShell 7 compatibility session)' {
+        Test-AppxUserEntryInstalled -Entry 'S-1-5-21-1-2-3-500 [Administrator]: Installed' | Should -BeTrue
+        Test-AppxUserEntryInstalled -Entry 'S-1-5-21-1-2-3-500 [Administrator]: Installed(pending removal)' | Should -BeTrue
+        Test-AppxUserEntryInstalled -Entry 'S-1-5-21-1-2-3-500 [Administrator]: Staged' | Should -BeFalse
+        Test-AppxUserEntryInstalled -Entry $null | Should -BeFalse
+    }
+}
+
+Describe 'Get-AppxProvisioningState' {
+    BeforeEach {
+        Mock Import-Module { }
+        Mock Get-AppxProvisionedPackage {
+            @([pscustomobject]@{ DisplayName = 'Microsoft.WindowsCalculator'; Version = '11.0.0.0' })
+        }
+    }
+    It 'reports a per-user app that is not provisioned, even when PackageUserInformation is text' {
+        Mock Get-AppxPackage {
+            @([pscustomobject]@{
+                Name = 'Contoso.App'; PackageFullName = 'Contoso.App_1.0.0.0_x64__abc'; Version = '1.0.0.0'
+                IsFramework = $false; IsResourcePackage = $false; NonRemovable = $false; SignatureKind = 'Store'
+                PackageUserInformation = @('S-1-5-21-1-2-3-500 [Administrator]: Installed')
+            })
+        }
+        $st = Get-AppxProvisioningState -BuildNumber 22631
+        $st.QuerySucceeded | Should -BeTrue
+        @($st.Mismatches).Count | Should -Be 1
+        $st.Mismatches[0] | Should -Match 'Not Provisioned'
+        $st.Mismatches[0] | Should -Match 'Remove-AppxPackage -AllUsers'
+    }
+    It 'reports a user copy newer than the provisioned copy' {
+        Mock Get-AppxPackage {
+            @([pscustomobject]@{
+                Name = 'Microsoft.WindowsCalculator'; PackageFullName = 'Microsoft.WindowsCalculator_11.1.0.0_x64__8w'; Version = '11.1.0.0'
+                IsFramework = $false; IsResourcePackage = $false; NonRemovable = $false; SignatureKind = 'Store'
+                PackageUserInformation = @([pscustomobject]@{ InstallState = 'Installed' })
+            })
+        }
+        @((Get-AppxProvisioningState -BuildNumber 19045).Mismatches)[0] | Should -Match 'User 11.1.0.0 > Provisioned 11.0.0.0'
+    }
+    It 'ignores frameworks, system apps and staged-only packages' {
+        Mock Get-AppxPackage {
+            @(
+                [pscustomobject]@{ Name = 'A'; PackageFullName = 'A_1'; Version = '1.0'; IsFramework = $true; IsResourcePackage = $false; NonRemovable = $false; SignatureKind = 'Store'; PackageUserInformation = @('x [y]: Installed') }
+                [pscustomobject]@{ Name = 'B'; PackageFullName = 'B_1'; Version = '1.0'; IsFramework = $false; IsResourcePackage = $false; NonRemovable = $false; SignatureKind = 'System'; PackageUserInformation = @('x [y]: Installed') }
+                [pscustomobject]@{ Name = 'C'; PackageFullName = 'C_1'; Version = '1.0'; IsFramework = $false; IsResourcePackage = $false; NonRemovable = $false; SignatureKind = 'Store'; PackageUserInformation = @('x [y]: Staged') }
+            )
+        }
+        @((Get-AppxProvisioningState -BuildNumber 22631).Mismatches).Count | Should -Be 0
+    }
+    It 'uses Remove-AppxPackage without -AllUsers before build 17763' {
+        Mock Get-AppxPackage {
+            @([pscustomobject]@{ Name = 'D'; PackageFullName = 'D_1'; Version = '1.0'; IsFramework = $false; IsResourcePackage = $false; NonRemovable = $false; SignatureKind = 'Store'; PackageUserInformation = @('x [y]: Installed') })
+        }
+        @((Get-AppxProvisioningState -BuildNumber 16299).Mismatches)[0] | Should -Not -Match '-AllUsers'
+    }
+    It 'reports a failed query instead of "no mismatches"' {
+        Mock Get-AppxProvisionedPackage { throw 'access denied' }
+        $st = Get-AppxProvisioningState -BuildNumber 22631
+        $st.QuerySucceeded | Should -BeFalse
+        $st.ErrorMessage | Should -Match 'access denied'
+    }
+}
+
+Describe 'Test-IsProtectedCleanupPath' {
+    It 'protects the log file and the folders that contain it' -Skip:(-not $script:OnWindows) {
+        Test-IsProtectedCleanupPath -Path 'C:\Windows\Temp\Logs' -ProtectedPaths @('C:\Windows\Temp\Logs\run.log') | Should -BeTrue
+        Test-IsProtectedCleanupPath -Path 'C:\Windows\Temp\Logs\run.log' -ProtectedPaths @('c:\windows\temp\logs\RUN.LOG') | Should -BeTrue
+        Test-IsProtectedCleanupPath -Path 'C:\Windows\Temp\Other' -ProtectedPaths @('C:\Windows\Temp\Logs\run.log') | Should -BeFalse
+        Test-IsProtectedCleanupPath -Path 'C:\Windows\Temp\Log' -ProtectedPaths @('C:\Windows\Temp\Logs\run.log') | Should -BeFalse
+    }
+}
+
+Describe 'Get-SysprepAnswerFileState' -Skip:(-not $script:OnWindows) {
+    BeforeEach {
+        Mock Get-ToolkitRegValue { return $DefaultValue }
+        $win = Join-Path $TestDrive 'Windows'
+        $drv = Join-Path $TestDrive 'Drive'
+        New-Item -ItemType Directory -Path (Join-Path $win 'Panther') -Force | Out-Null
+        New-Item -ItemType Directory -Path (Join-Path $win 'System32\Sysprep') -Force | Out-Null
+        New-Item -ItemType Directory -Path $drv -Force | Out-Null
+    }
+    It 'finds nothing on a clean image' {
+        $st = Get-SysprepAnswerFileState -WinDir $win -SystemDrive $drv
+        @($st.Files).Count | Should -Be 0
+    }
+    It 'finds the cached Panther answer file and its Reseal to Audit setting' {
+        $xml = '<unattend xmlns="urn:schemas-microsoft-com:unattend"><settings pass="oobeSystem"><component name="Microsoft-Windows-Deployment"><Reseal><ForceShutdownNow>false</ForceShutdownNow><Mode>Audit</Mode></Reseal></component></settings></unattend>'
+        Set-Content -LiteralPath (Join-Path $win 'Panther\Unattend.xml') -Value $xml
+        Set-Content -LiteralPath (Join-Path $win 'System32\Sysprep\Unattend.xml') -Value '<unattend><Reseal><Mode>OOBE</Mode></Reseal></unattend>'
+        $st = Get-SysprepAnswerFileState -WinDir $win -SystemDrive $drv
+        @($st.Files).Count | Should -Be 2
+        @($st.ResealToAudit).Count | Should -Be 1
+        $st.ResealToAudit[0] | Should -Match 'Panther'
+    }
+    It 'includes the file named by HKLM\SYSTEM\Setup UnattendFile' {
+        $script:CustomAnswer = Join-Path $TestDrive 'custom.xml'
+        Set-Content -LiteralPath $script:CustomAnswer -Value '<unattend/>'
+        Mock Get-ToolkitRegValue { return $script:CustomAnswer } -ParameterFilter { $Name -eq 'UnattendFile' }
+        @((Get-SysprepAnswerFileState -WinDir $win -SystemDrive $drv).Files) | Should -Contain $script:CustomAnswer
+    }
+}
+
+Describe 'Store AutoDownload lock and restore' -Skip:(-not $script:OnWindows) {
+    BeforeAll {
+        $script:StorePolicyKey = 'HKCU:\Software\ToolkitPesterTest\Policies\WindowsStore'
+        $script:StoreMarkerKey = 'HKCU:\Software\ToolkitPesterTest\Marker'
+    }
+    BeforeEach {
+        Remove-Item -LiteralPath 'HKCU:\Software\ToolkitPesterTest' -Recurse -Force -ErrorAction SilentlyContinue
+    }
+    AfterAll {
+        Remove-Item -LiteralPath 'HKCU:\Software\ToolkitPesterTest' -Recurse -Force -ErrorAction SilentlyContinue
+    }
+    It 'locks, survives a second Start run, and removes everything when there was no value' {
+        Set-StoreAutoDownloadLock | Should -BeTrue
+        Get-ToolkitRegValue -Path $script:StorePolicyKey -Name 'AutoDownload' | Should -Be 2
+        Get-StoreLockMarker | Should -Be -1
+        Set-StoreAutoDownloadLock | Should -BeTrue
+        Get-StoreLockMarker | Should -Be -1
+        Remove-StoreAutoDownloadLock | Should -BeTrue
+        Test-Path -LiteralPath $script:StorePolicyKey | Should -BeFalse
+        Test-Path -LiteralPath $script:StoreMarkerKey | Should -BeFalse
+    }
+    It 'puts back a value <Prev> that the image already had' -TestCases @(@{ Prev = 4 }, @{ Prev = 2 }) {
+        New-Item -Path $script:StorePolicyKey -Force | Out-Null
+        New-ItemProperty -Path $script:StorePolicyKey -Name 'AutoDownload' -Value $Prev -PropertyType DWord -Force | Out-Null
+        Set-StoreAutoDownloadLock | Should -BeTrue
+        Set-StoreAutoDownloadLock | Should -BeTrue
+        Get-StoreLockMarker | Should -Be $Prev
+        Remove-StoreAutoDownloadLock | Should -BeTrue
+        Get-ToolkitRegValue -Path $script:StorePolicyKey -Name 'AutoDownload' | Should -Be $Prev
+        Test-Path -LiteralPath $script:StoreMarkerKey | Should -BeFalse
+    }
+    It 'keeps other policy values in the WindowsStore key' {
+        New-Item -Path $script:StorePolicyKey -Force | Out-Null
+        New-ItemProperty -Path $script:StorePolicyKey -Name 'RemoveWindowsStore' -Value 0 -PropertyType DWord -Force | Out-Null
+        Set-StoreAutoDownloadLock | Should -BeTrue
+        Remove-StoreAutoDownloadLock | Should -BeTrue
+        Get-ToolkitRegValue -Path $script:StorePolicyKey -Name 'RemoveWindowsStore' | Should -Be 0
+        Get-ToolkitRegValue -Path $script:StorePolicyKey -Name 'AutoDownload' | Should -BeNullOrEmpty
+    }
+}
+
+Describe 'Invoke-SysprepReseal (Mode 1, everything mocked)' {
+    BeforeEach {
+        $env:TOOLKIT_NONINTERACTIVE = '0'
+        $env:TOOLKIT_ALLOW_SCROLL = '1'
+        $env:SCRIPT_DIR = $TestDrive
+        $global:TOOLKIT_EXIT_CODE = $null
+        $script:ImageAfter = 'IMAGE_STATE_SPECIALIZE_RESEAL_TO_OOBE'
+        Mock Get-OsAndAuditState {
+            [pscustomobject]@{ Caption = 'Windows 11 Pro'; OsFamily = 'Windows 11'; DisplayVersion = '24H2'; BuildNumber = 26100
+                EditionID = 'Professional'; Architecture = '64-bit'; PartOfDomain = $false; ImageState = 'IMAGE_STATE_SPECIALIZE_RESEAL_TO_AUDIT'
+                AuditBoot = 1; GeneralizationState = 7; CleanupState = 2; IsUpgradedOs = $false; IsLocalSystem = $false }
+        }
+        Mock Get-EntraAndMdmEnrollmentState { [pscustomobject]@{ AzureAdJoined = $false; DomainJoined = $false; WorkplaceJoined = $false; MdmEnrolled = $false; MdmProviders = @() } }
+        Mock Get-PendingRebootAndServicingState { [pscustomobject]@{ RebootPending = $false; PendingReasons = @(); ActiveLocks = @(); HasPendingFileRename = $false; SystemDrive = 'C:'; FreeSpaceGb = 50 } }
+        Mock Get-FixedVolumeBitLockerState { [pscustomobject]@{ AllDecrypted = $true; EncryptedVolumes = @(); TierUsed = 'Test' } }
+        Mock Get-AutopilotPreProvisionReadiness { [pscustomobject]@{ EditionSupported = $true; TpmPresent = $true; TpmReady = $true; Tpm20 = $true; TpmSpecVersion = '2.0'
+            FirmwareType = 'UEFI'; SecureBootEnabled = $true; Has2023Cert = $true; Uefi2023Status = 'Updated'; ExtraLocalUsers = @(); StrayProfiles = @()
+            PolicyWarnings = @(); WinReEnabled = $true; HasAutopilotJson = $false; ThirdPartyAv = @() } }
+        Mock Get-AppxProvisioningState { [pscustomobject]@{ QuerySucceeded = $true; Mismatches = @(); ErrorMessage = '' } }
+        Mock Test-OfflineNetworkState { [pscustomobject]@{ IsOffline = $true; ActiveAdapters = @(); RoutedAdapters = @(); TierUsed = 'Test' } }
+        Mock Get-SysprepAnswerFileState { [pscustomobject]@{ Files = @(); ResealToAudit = @() } }
+        Mock Read-Host { '1' }
+        Mock Read-ToolkitTypedConfirmation { $true }
+        Mock Remove-StoreAutoDownloadLock { $true }
+        Mock Set-StoreAutoDownloadLock { $true }
+        Mock Get-Process { @() }
+        Mock Clear-Ps7AppxProxyTemp { }
+        Mock Invoke-PreGeneralizeCleanup { }
+        Mock Test-Path { $true } -ParameterFilter { $LiteralPath -like '*sysprep.exe' }
+        Mock Start-Process { [pscustomobject]@{ ExitCode = 0 } }
+        Mock Test-NewSysprepErrorLog { $false }
+        Mock Get-SysprepErrorDiagnosis { 'diag' }
+        Mock Get-ToolkitRegValue { $script:ImageAfter } -ParameterFilter { $Name -eq 'ImageState' }
+    }
+
+    It 'seals cleanly: exit 0, lock removed once, not put back' {
+        Invoke-SysprepReseal
+        $global:TOOLKIT_EXIT_CODE | Should -Be 0
+        Should -Invoke Remove-StoreAutoDownloadLock -Times 1 -Exactly
+        Should -Invoke Set-StoreAutoDownloadLock -Times 0 -Exactly
+        Should -Invoke Start-Process -Times 1 -Exactly -ParameterFilter { $ArgumentList -eq '/oobe /shutdown' }
+    }
+    It 'puts the Store lock back when sysprep.exe returns non-zero (exit 10)' {
+        Mock Start-Process { [pscustomobject]@{ ExitCode = 1 } }
+        Invoke-SysprepReseal
+        $global:TOOLKIT_EXIT_CODE | Should -Be 10
+        Should -Invoke Set-StoreAutoDownloadLock -Times 1 -Exactly
+    }
+    It 'returns 9 and puts the lock back when ImageState still shows Audit Mode' {
+        $script:ImageAfter = 'IMAGE_STATE_SPECIALIZE_RESEAL_TO_AUDIT'
+        Invoke-SysprepReseal
+        $global:TOOLKIT_EXIT_CODE | Should -Be 9
+        Should -Invoke Set-StoreAutoDownloadLock -Times 1 -Exactly
+    }
+    It 'does not put the lock back when ImageState cannot be read after a clean exit' {
+        $script:ImageAfter = ''
+        Invoke-SysprepReseal
+        $global:TOOLKIT_EXIT_CODE | Should -Be 0
+        Should -Invoke Set-StoreAutoDownloadLock -Times 0 -Exactly
+    }
+    It 'returns 9 without putting the lock back when setuperr.log has errors but the PC is sealed' {
+        Mock Test-NewSysprepErrorLog { $true }
+        Invoke-SysprepReseal
+        $global:TOOLKIT_EXIT_CODE | Should -Be 9
+        Should -Invoke Set-StoreAutoDownloadLock -Times 0 -Exactly
+    }
+    It 'changes nothing when sysprep.exe is missing (exit 8)' {
+        Mock Test-Path { $false } -ParameterFilter { $LiteralPath -like '*sysprep.exe' }
+        Invoke-SysprepReseal
+        $global:TOOLKIT_EXIT_CODE | Should -Be 8
+        Should -Invoke Remove-StoreAutoDownloadLock -Times 0 -Exactly
+        Should -Invoke Start-Process -Times 0 -Exactly
+    }
+    It 'puts the lock back when an error stops the run after the lock was removed' {
+        Mock Start-Process { throw 'stopped' }
+        Invoke-SysprepReseal
+        $global:TOOLKIT_EXIT_CODE | Should -Be 1
+        Should -Invoke Set-StoreAutoDownloadLock -Times 1 -Exactly
+    }
+    It 'cancels with exit 0 and no change when SYSPREP is not typed' {
+        Mock Read-ToolkitTypedConfirmation { $false }
+        Invoke-SysprepReseal
+        $global:TOOLKIT_EXIT_CODE | Should -Be 0
+        Should -Invoke Remove-StoreAutoDownloadLock -Times 0 -Exactly
+    }
+    It 'blocks with exit 2 before any change when the PC is not in Audit Mode' {
+        Mock Get-OsAndAuditState {
+            [pscustomobject]@{ Caption = 'Windows 11 Pro'; OsFamily = 'Windows 11'; DisplayVersion = '24H2'; BuildNumber = 26100
+                EditionID = 'Professional'; Architecture = '64-bit'; PartOfDomain = $false; ImageState = 'IMAGE_STATE_COMPLETE'
+                AuditBoot = 0; GeneralizationState = 7; CleanupState = 2; IsUpgradedOs = $false; IsLocalSystem = $false }
+        }
+        Invoke-SysprepReseal
+        $global:TOOLKIT_EXIT_CODE | Should -Be 2
+        Should -Invoke Read-Host -Times 0 -Exactly
+        Should -Invoke Remove-StoreAutoDownloadLock -Times 0 -Exactly
+    }
+    It 'never starts Sysprep with /NonInteractive' {
+        $env:TOOLKIT_NONINTERACTIVE = '1'
+        Invoke-SysprepReseal
+        $global:TOOLKIT_EXIT_CODE | Should -Be 0
+        Should -Invoke Start-Process -Times 0 -Exactly
+        $env:TOOLKIT_NONINTERACTIVE = '0'
+    }
+    It 'blocks Mode 2 with exit 2 when Store app mismatches exist' {
+        Mock Read-Host { '2' }
+        Mock Get-AppxProvisioningState { [pscustomobject]@{ QuerySucceeded = $true; Mismatches = @('X_1 [Not Provisioned]'); ErrorMessage = '' } }
+        Invoke-SysprepReseal
+        $global:TOOLKIT_EXIT_CODE | Should -Be 2
+        Should -Invoke Start-Process -Times 0 -Exactly
+    }
+}

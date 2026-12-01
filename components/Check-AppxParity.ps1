@@ -1,11 +1,23 @@
 # ============================================================================
 # Component : Check-AppxParity
-# Version   : 3.3.0
+# Version   : 3.4.0
 # Requires  : Windows PowerShell 5.1 or PowerShell 7.x, Set-StrictMode 2.0 safe
 # Depends on: components/shared/Toolkit-SafeHelpers.ps1, Toolkit-Log.ps1
 # Purpose   : Build-aware Store AppX provisioning parity check (0x80073cf2 / KB2769827)
 # ============================================================================
 Set-StrictMode -Version 2.0
+
+function Test-AppxUserEntryInstalled {
+    # True for Installed and Installed(pending removal), which both still trigger
+    # 0x80073cf2. Staged, Paused and other states return $false.
+    param($Entry)
+    if ($null -eq $Entry) { return $false }
+    $iState = [string](Get-ToolkitSafeProperty -InputObject $Entry -PropertyName 'InstallState' -DefaultValue '')
+    if ($iState -match '^Installed') { return $true }
+    if (-not [string]::IsNullOrEmpty($iState)) { return $false }
+    $eStr = [string]$Entry
+    return ($eStr -match '(\]:\s*|\[|^\s*)Installed\b')
+}
 
 function Get-AppxProvisioningState {
     param(
@@ -76,9 +88,11 @@ function Get-AppxProvisioningState {
                     $pui = @(Get-ToolkitSafeProperty -InputObject $up -PropertyName 'PackageUserInformation' -DefaultValue @())
                     $isInstalled = $false
                     foreach ($entry in $pui) {
-                        $eStr = [string]$entry
-                        $iState = [string](Get-ToolkitSafeProperty -InputObject $entry -PropertyName 'InstallState' -DefaultValue '')
-                        if (($iState -match '^Installed') -or ($eStr -match '\[Installed')) {
+                        # Windows PowerShell gives PackageUserInformation objects with an
+                        # InstallState. PowerShell 7 loads Appx through the Windows
+                        # PowerShell compatibility session, and there each entry can arrive
+                        # as text such as "S-1-5-21-...-500 [Administrator]: Installed".
+                        if (Test-AppxUserEntryInstalled -Entry $entry) {
                             $isInstalled = $true
                             break
                         }

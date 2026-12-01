@@ -1,6 +1,6 @@
 # ============================================================================
 # Component : AuditMode-SysprepReseal
-# Version   : 3.3.0
+# Version   : 3.4.0
 # Requires  : Windows PowerShell 5.1 or PowerShell 7.x, Set-StrictMode 2.0 safe
 # Depends on: every other component embedded in Run-Sysprep.cmd
 # Purpose   : Entry point of the Sysprep reseal tool. Six read-only checks, then
@@ -9,6 +9,10 @@
 #             Sets $global:TOOLKIT_EXIT_CODE: 0 done or cancelled, 1 error,
 #             2 blocked, 8 sysprep.exe missing, 9 setuperr.log errors with exit 0,
 #             10 sysprep.exe returned a non-zero exit code.
+#             3.4.0: sysprep.exe is found before anything changes; the Store lock
+#             is put back when Sysprep did not seal the PC (non-zero exit, Ctrl+C,
+#             error, ImageState still Audit Mode); answer files that Setup would
+#             reuse are reported.
 # ============================================================================
 Set-StrictMode -Version 2.0
 
@@ -18,6 +22,8 @@ function Invoke-SysprepReseal {
     if ($ScriptDir.Length -gt 3) { $ScriptDir = $ScriptDir.TrimEnd('\') }
     $exitCode      = 1
     $skipExitPause = $false
+    $lockRemoved   = $false
+    $sealed        = $false
     try {
         [void](Enter-ToolkitSessionGuards -AllowScroll ($env:TOOLKIT_ALLOW_SCROLL -eq '1') -NonInteractive ($env:TOOLKIT_NONINTERACTIVE -eq '1'))
         $env:LOG_FILE = Initialize-ToolkitLog -PreferredDir $ScriptDir -Prefix 'RunSysprep' -FallbackFolderName 'Windows-AuditSysprep-Logs'
@@ -185,6 +191,20 @@ function Invoke-SysprepReseal {
             Write-ToolkitLog ('[PASS] Network is offline (' + $netState.TierUsed + ').') 'Green'
         }
 
+        # Answer files that Windows Setup would use again after Sysprep (read-only, warning only)
+        $answer = Get-SysprepAnswerFileState
+        if (@($answer.Files).Count -gt 0) {
+            Write-ToolkitLog ('[WARN] Answer file(s) Windows Setup can use again after Sysprep: ' + (@($answer.Files) -join ', ')) 'Yellow'
+            Write-ToolkitLog '       Microsoft Learn: a cached answer file in %WINDIR%\Panther is used and should be deleted before delivery.' 'Yellow'
+            foreach ($af in @($answer.ResealToAudit)) {
+                Write-ToolkitLog ('[WARN] ' + $af + ' contains <Reseal><Mode>Audit</Mode>: the PC can start in Audit Mode again instead of OOBE.') 'Yellow'
+            }
+        } else {
+            Write-ToolkitLog '[PASS] No leftover answer file (Unattend.xml) in Panther, Sysprep or the system drive root.' 'Green'
+        }
+
+        $sysprepExe = Join-Path $env:SystemRoot 'System32\Sysprep\sysprep.exe'
+
         if ($hardBlockers -gt 0) {
             Set-ToolkitTaskbarProgress -State 2 -Percent 100
             Write-ToolkitLog '' 'White'
@@ -273,8 +293,18 @@ function Invoke-SysprepReseal {
                 $exitCode = 0
             }
 
+            if (-not [string]::IsNullOrEmpty($sysprepArgs) -and -not (Test-Path -LiteralPath $sysprepExe)) {
+                # Checked before anything changes: no lock removal and no cleanup without sysprep.exe
+                Set-ToolkitTaskbarProgress -State 2 -Percent 100
+                Write-ToolkitLog ('[ERROR] sysprep.exe not found at: ' + $sysprepExe + '. Nothing was changed.') 'Red'
+                Write-StoreLockReminder
+                $sysprepArgs = ''
+                $exitCode = 8
+            }
+
             if (-not [string]::IsNullOrEmpty($sysprepArgs)) {
                 # Step A: Cleanly remove temporary Store AutoDownload=2 lock & verify zero policy tattoo for Intune
+                $lockRemoved = $true
                 if (Remove-StoreAutoDownloadLock) {
                     Write-ToolkitLog '[PASS] Removed temporary Store AutoDownload policy lock (verified clean for Intune/Autopilot).' 'Green'
                 } else {
@@ -304,7 +334,6 @@ function Invoke-SysprepReseal {
                 }
 
                 # Step D: Launch sysprep.exe synchronously and validate BOTH exit code AND Panther setuperr.log
-                $sysprepExe = Join-Path $env:SystemRoot 'System32\Sysprep\sysprep.exe'
                 if (-not (Test-Path -LiteralPath $sysprepExe)) {
                     Set-ToolkitTaskbarProgress -State 2 -Percent 100
                     Write-ToolkitLog ('[ERROR] sysprep.exe not found at: ' + $sysprepExe) 'Red'
@@ -314,6 +343,14 @@ function Invoke-SysprepReseal {
                     Write-ToolkitLog ('[RUN] Launching ' + $modeLabel + ': ' + $sysprepExe + ' ' + $sysprepArgs) 'Cyan'
                     $p = Start-Process -FilePath $sysprepExe -ArgumentList $sysprepArgs -PassThru -Wait
                     $newErrLogged = Test-NewSysprepErrorLog -SinceTime $launchTime
+                    # Sysprep /oobe sets ImageState to IMAGE_STATE_*_RESEAL_TO_OOBE (Microsoft Learn,
+                    # "Windows Setup States"). Anything else means the PC was not sealed.
+                    $imgAfter = [string](Get-ToolkitRegValue -Path 'HKLM:\SOFTWARE\Microsoft\Windows\CurrentVersion\Setup\State' -Name 'ImageState' -DefaultValue '')
+                    # An unreadable ImageState is not taken as "not sealed": putting the lock back on a
+                    # sealed PC would leave Store updates off on the delivered PC.
+                    $stateSaysNotSealed = (-not [string]::IsNullOrWhiteSpace($imgAfter)) -and (-not (Test-SysprepSealedImageState -ImageState $imgAfter))
+                    $sealed = ($p.ExitCode -eq 0) -and (-not $stateSaysNotSealed)
+                    Write-ToolkitLog ('[INFO] ImageState after sysprep.exe: ' + $(if ([string]::IsNullOrWhiteSpace($imgAfter)) { 'not readable' } else { $imgAfter })) 'DarkCyan'
 
                     if ($p.ExitCode -ne 0) {
                         Set-ToolkitTaskbarProgress -State 2 -Percent 100
@@ -323,6 +360,16 @@ function Invoke-SysprepReseal {
                     } elseif ($newErrLogged) {
                         Set-ToolkitTaskbarProgress -State 2 -Percent 100
                         Write-ToolkitLog '[ERROR] sysprep.exe returned exit code 0 but wrote fatal error(s) to Panther\setuperr.log.' 'Red'
+                        Write-ToolkitLog ('[DIAG]  ' + (Get-SysprepErrorDiagnosis)) 'Yellow'
+                        if ($sealed) {
+                            # ImageState says the PC is sealed and sysprep.exe is shutting it down: do not hold the window open.
+                            Write-ToolkitLog '[INFO] ImageState shows the PC was sealed for OOBE anyway; it is shutting down. Check the log above at the next start.' 'Yellow'
+                            $skipExitPause = $true
+                        }
+                        $exitCode = 9
+                    } elseif ($stateSaysNotSealed) {
+                        Set-ToolkitTaskbarProgress -State 2 -Percent 100
+                        Write-ToolkitLog ('[ERROR] sysprep.exe returned exit code 0, but ImageState is still ' + $imgAfter + ', so the PC was not sealed.') 'Red'
                         Write-ToolkitLog ('[DIAG]  ' + (Get-SysprepErrorDiagnosis)) 'Yellow'
                         $exitCode = 9
                     } else {
@@ -344,6 +391,18 @@ function Invoke-SysprepReseal {
         }
         $exitCode = 1
     } finally {
+        # The Store lock was removed for Sysprep, but the PC was not sealed (non-zero exit,
+        # errors, Ctrl+C or an error before sysprep.exe ran): put the lock back, so the PC
+        # does not start updating Store apps while it is still in Audit Mode.
+        if ($lockRemoved -and -not $sealed) {
+            try {
+                if (Set-StoreAutoDownloadLock) {
+                    Write-ToolkitLog '[INFO] Sysprep did not seal this PC, so the temporary Store AutoDownload=2 lock was put back.' 'Yellow'
+                } else {
+                    Write-ToolkitLog '[WARN] Sysprep did not seal this PC and the Store AutoDownload=2 lock could not be put back. Run the Start script again.' 'Yellow'
+                }
+            } catch {}
+        }
         $global:TOOLKIT_EXIT_CODE = $exitCode
         $activityResult = if ($exitCode -eq 0) { 'Completed' } else { 'Failed' }
         Clear-Ps7AppxProxyTemp

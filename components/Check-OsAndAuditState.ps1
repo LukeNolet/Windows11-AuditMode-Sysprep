@@ -1,6 +1,6 @@
 # ============================================================================
 # Component : Check-OsAndAuditState
-# Version   : 3.3.0
+# Version   : 3.4.0
 # Requires  : Windows PowerShell 5.1 or PowerShell 7.x, Set-StrictMode 2.0 safe
 # Depends on: components/shared/Toolkit-SafeHelpers.ps1, Toolkit-Log.ps1,
 #             Toolkit-PendingReboot.ps1 (Get-PendingRebootAndServicingState)
@@ -201,5 +201,58 @@ function Get-PendingRebootAndServicingState {
         ActiveLocks          = @($activeLocks)
         SystemDrive          = $sysDrive
         FreeSpaceGb          = $freeGb
+    }
+}
+
+function Get-SysprepAnswerFileState {
+    # Read-only. Windows Setup looks for an answer file in a fixed order (Microsoft Learn,
+    # "Windows Setup Automation Overview", implicit answer file search order): the
+    # HKLM\SYSTEM\Setup UnattendFile value, %WINDIR%\Panther\Unattend, %WINDIR%\Panther
+    # (the cached copy of the file used to install Windows), %WINDIR%\System32\Sysprep
+    # and the root of %SYSTEMDRIVE%. A file left there is used again after Sysprep. One
+    # that contains <Reseal><Mode>Audit</Mode> sends the PC back to Audit Mode instead
+    # of OOBE. Learn also says to delete the cached Panther copy before delivery.
+    param(
+        [Parameter(Mandatory = $false)]
+        [string]$WinDir = $env:SystemRoot,
+        [Parameter(Mandatory = $false)]
+        [string]$SystemDrive = ''
+    )
+    if ([string]::IsNullOrWhiteSpace($WinDir)) { $WinDir = 'C:\Windows' }
+    if ([string]::IsNullOrWhiteSpace($SystemDrive)) { $SystemDrive = Get-SystemDriveRoot }
+    $candidates = @()
+    $regFile = [string](Get-ToolkitRegValue -Path 'HKLM:\SYSTEM\Setup' -Name 'UnattendFile' -DefaultValue '')
+    if (-not [string]::IsNullOrWhiteSpace($regFile)) { $candidates += [Environment]::ExpandEnvironmentVariables($regFile) }
+    $candidates += @(
+        (Join-Path $WinDir 'Panther\Unattend\Unattend.xml'),
+        (Join-Path $WinDir 'Panther\Unattend\Autounattend.xml'),
+        (Join-Path $WinDir 'Panther\Unattend.xml'),
+        (Join-Path $WinDir 'Panther\Autounattend.xml'),
+        (Join-Path $WinDir 'System32\Sysprep\Unattend.xml'),
+        (Join-Path $WinDir 'System32\Sysprep\Autounattend.xml'),
+        (Join-Path ($SystemDrive + '\') 'Unattend.xml'),
+        (Join-Path ($SystemDrive + '\') 'Autounattend.xml')
+    )
+    $found = @()
+    $resealToAudit = @()
+    $seen = @{}
+    foreach ($c in $candidates) {
+        if ([string]::IsNullOrWhiteSpace($c)) { continue }
+        $key = $c.ToLowerInvariant()
+        if ($seen.ContainsKey($key)) { continue }
+        $seen[$key] = $true
+        if (-not (Test-Path -LiteralPath $c -PathType Leaf)) { continue }
+        $found += $c
+        try {
+            $text = [System.IO.File]::ReadAllText($c)
+            # <Reseal> ... <Mode>Audit</Mode> ... </Reseal> (namespace prefixes allowed)
+            if ($text -match '(?is)<(\w+:)?Reseal\b[^>]*>.*?<(\w+:)?Mode>\s*Audit\s*</(\w+:)?Mode>.*?</(\w+:)?Reseal>') {
+                $resealToAudit += $c
+            }
+        } catch {}
+    }
+    return [PSCustomObject]@{
+        Files         = @($found)
+        ResealToAudit = @($resealToAudit)
     }
 }

@@ -3,7 +3,7 @@ setlocal EnableExtensions DisableDelayedExpansion
 :: ============================================================================
 :: Windows 10/11 Audit Mode Start Check - run first, offline, in Audit Mode
 :: File    : RUN-IMMEDIATELY-NO-INTERNET-AUDIT-MODE-START.cmd (standalone, no other files needed)
-:: Version : 3.3.0
+:: Version : 3.4.0
 :: Runtime : PowerShell 7.x when installed, else Windows PowerShell 5.1 (/ForcePS5)
 :: Help    : RUN-IMMEDIATELY-NO-INTERNET-AUDIT-MODE-START.cmd /?
 :: Source  : the PowerShell below is generated from components\ by
@@ -11,8 +11,8 @@ setlocal EnableExtensions DisableDelayedExpansion
 :: ============================================================================
 :: ---- TOOL CONFIG (read by the shared launcher block below) ---------------
 set "TOOL_NAME=Windows 10/11 Audit Mode Start Check"
-set "TOOL_VERSION=3.3.0"
-set "TOOL_TITLE=Windows 10/11 Audit Mode Start Check v3.3.0"
+set "TOOL_VERSION=3.4.0"
+set "TOOL_TITLE=Windows 10/11 Audit Mode Start Check v3.4.0"
 set "TOOL_ADMIN_REASON=Administrator rights are needed to read the Audit Mode state, check BitLocker"
 set "TOOL_ADMIN_REASON2=and Store app parity, and set the temporary Store AutoDownload policy."
 set "TOOL_UAC_DEFAULT=Y"
@@ -205,12 +205,15 @@ echo [INFO] Unable to launch Windows Terminal; continuing in the current console
 call :TOOL_ADAPTER
 if not exist "%PS_EXE%" set "PS_EXE=%PS5_EXE%"
 "%PS_EXE%" -NoProfile -ExecutionPolicy Bypass -Command ^
+  "if ($ExecutionContext.SessionState.LanguageMode -ne 'FullLanguage') { Write-Host ('[ERROR] PowerShell is running in ' + $ExecutionContext.SessionState.LanguageMode + ' mode (an AppLocker or Windows Defender Application Control policy). This tool needs FullLanguage mode; ask the administrator of this PC to allow it.') -ForegroundColor Red; exit 1 };" ^
   "$global:TOOLKIT_EXIT_CODE = $null; try { if (-not [string]::IsNullOrWhiteSpace($env:TOOL_TITLE)) { $Host.UI.RawUI.WindowTitle = $env:TOOL_TITLE } } catch {}; $p = $env:SCRIPT_PATH;" ^
   "$lines = [System.IO.File]::ReadAllLines($p, [System.Text.Encoding]::ASCII); $m = '#' + '===PS1_START==='; $idx = [Array]::IndexOf($lines, $m);" ^
   "if ($idx -lt 0) { [Console]::Error.WriteLine('[ERROR] Embedded payload marker not found.'); exit 1 }; $code = ($lines[($idx + 1)..($lines.Length - 1)] -join [Environment]::NewLine);" ^
   "try { & ([ScriptBlock]::Create($code)) } catch { Write-Host ('[ERROR] ' + $_.Exception.Message) -ForegroundColor Red; exit 1 }; if ($null -ne $global:TOOLKIT_EXIT_CODE) { exit [int]$global:TOOLKIT_EXIT_CODE };" ^
   "exit [int]$env:TOOL_DEFAULT_EXIT"
 set "PS_EXIT=%ERRORLEVEL%"
+:: Ctrl+C / Ctrl+Break end PowerShell with STATUS_CONTROL_C_EXIT (0xC000013A): report it as 1 (cancelled)
+if "%PS_EXIT%"=="-1073741510" set "PS_EXIT=1"
 
 :: 4. SAFETY NET: PowerShell ended while the no-scroll screen was still active
 :: (crash or forced exit). Leave the alternate buffer, then replay the output
@@ -221,7 +224,10 @@ echo.
 echo [INFO] The run ended before the screen was restored. Its output is repeated
 echo        below so you can scroll back and copy it.
 echo ----------------------------------------------------------------------------
-type "%TOOLKIT_REPLAY_FILE%"
+:: The file is UTF-8 (event messages on non-English Windows are not ASCII); "type" would print
+:: it in the OEM code page, so PowerShell prints it and "type" is only the fallback.
+"%PS5_EXE%" -NoProfile -ExecutionPolicy Bypass -Command "try { Write-Host ([System.IO.File]::ReadAllText($env:TOOLKIT_REPLAY_FILE, [System.Text.Encoding]::UTF8)) } catch { exit 1 }"
+if errorlevel 1 type "%TOOLKIT_REPLAY_FILE%"
 echo ----------------------------------------------------------------------------
 del /f /q "%TOOLKIT_REPLAY_FILE%" >nul 2>&1
 :TK_REPLAY_DONE
@@ -693,7 +699,7 @@ function Wait-ToolkitExitKey {
 # >>> COMPONENT components/shared/Toolkit-SessionGuards.ps1
 # ============================================================================
 # Component : Toolkit-SessionGuards
-# Version   : 1.0.0
+# Version   : 1.0.1
 # Requires  : Windows PowerShell 5.1 or PowerShell 7.x, Set-StrictMode 2.0 safe
 # Depends on: console/Toolkit-ScrollbackReplay.ps1 (Enter-/Exit-ToolkitAltBuffer)
 # Purpose   : Session-only console and power guards. Nothing is written to the
@@ -709,6 +715,11 @@ function Wait-ToolkitExitKey {
 # Source    : Merged from Windows11-EventViewer-Diagnostic v2.5.0
 #             (Session-Guards.ps1) and Windows11-AuditMode-Sysprep v3.1.0
 #             (Repair-ConsoleProgress.ps1).
+#             1.0.1: VT support is checked on the console itself, not assumed from
+#             WT_SESSION. A console window started from Windows Terminal (for
+#             example with "start" or a second UAC prompt) inherits WT_SESSION
+#             but is conhost.exe; without VT on, the no-scroll and taskbar escape
+#             codes were printed as text there.
 # ============================================================================
 Set-StrictMode -Version 2.0
 
@@ -721,6 +732,7 @@ $script:ToolkitGuardOutputMode       = [uint32]0
 $script:ToolkitGuardOutputModeSaved  = $false
 $script:ToolkitGuardSleepActive      = $false
 $script:ToolkitGuardIsWindowsTerminal = (-not [string]::IsNullOrEmpty($env:WT_SESSION))
+$script:ToolkitGuardVtOk             = $true
 
 function Initialize-ToolkitGuardInterop {
     if ($script:ToolkitGuardWin32Loaded) { return }
@@ -770,7 +782,7 @@ function Set-ToolkitTaskbarProgress {
         [Parameter(Mandatory = $false)]
         [int]$Percent = 0
     )
-    if (-not $script:ToolkitGuardIsWindowsTerminal) { return }
+    if (-not $script:ToolkitGuardIsWindowsTerminal -or -not $script:ToolkitGuardVtOk) { return }
     $p = [Math]::Max(0, [Math]::Min(100, $Percent))
     try {
         [Console]::Write(('{0}]9;4;{1};{2}{3}' -f [char]27, $State, $p, [char]7))
@@ -787,7 +799,8 @@ function Enter-ToolkitSessionGuards {
     Initialize-ToolkitGuardInterop
     $invalidHandle = New-Object System.IntPtr(-1)
     $quickEditOff = $false
-    $vtReady = $script:ToolkitGuardIsWindowsTerminal
+    $vtReady = $false
+    $vtKnown = $false
 
     if ($script:ToolkitGuardWin32Loaded) {
         # 1. Idle sleep guard
@@ -814,25 +827,28 @@ function Enter-ToolkitSessionGuards {
             }
         } catch {}
 
-        # 3. VT processing on conhost.exe so the alternate buffer escape codes work
-        if (-not $vtReady) {
-            try {
-                $hOut = [ToolkitConsoleGuard]::GetStdHandle([ToolkitConsoleGuard]::STD_OUTPUT_HANDLE)
-                $outMode = [uint32]0
-                $vtBit = [ToolkitConsoleGuard]::ENABLE_VIRTUAL_TERMINAL_PROCESSING
-                if ($hOut -ne [IntPtr]::Zero -and $hOut -ne $invalidHandle -and [ToolkitConsoleGuard]::GetConsoleMode($hOut, [ref]$outMode)) {
-                    if (([uint32]$outMode -band $vtBit) -ne 0) {
-                        $vtReady = $true
-                    } elseif ([ToolkitConsoleGuard]::SetConsoleMode($hOut, [uint32]([uint32]$outMode -bor $vtBit))) {
-                        $script:ToolkitGuardOutputHandle = $hOut
-                        $script:ToolkitGuardOutputMode = $outMode
-                        $script:ToolkitGuardOutputModeSaved = $true
-                        $vtReady = $true
-                    }
+        # 3. VT processing so the alternate buffer and taskbar escape codes work. Checked
+        #    on the console itself, also when WT_SESSION is set (see 1.0.1 above).
+        try {
+            $hOut = [ToolkitConsoleGuard]::GetStdHandle([ToolkitConsoleGuard]::STD_OUTPUT_HANDLE)
+            $outMode = [uint32]0
+            $vtBit = [ToolkitConsoleGuard]::ENABLE_VIRTUAL_TERMINAL_PROCESSING
+            if ($hOut -ne [IntPtr]::Zero -and $hOut -ne $invalidHandle -and [ToolkitConsoleGuard]::GetConsoleMode($hOut, [ref]$outMode)) {
+                $vtKnown = $true
+                if (([uint32]$outMode -band $vtBit) -ne 0) {
+                    $vtReady = $true
+                } elseif ([ToolkitConsoleGuard]::SetConsoleMode($hOut, [uint32]([uint32]$outMode -bor $vtBit))) {
+                    $script:ToolkitGuardOutputHandle = $hOut
+                    $script:ToolkitGuardOutputMode = $outMode
+                    $script:ToolkitGuardOutputModeSaved = $true
+                    $vtReady = $true
                 }
-            } catch {}
-        }
+            }
+        } catch {}
     }
+    # Output redirected or the console API unavailable: fall back to what WT_SESSION says
+    if (-not $vtKnown) { $vtReady = $script:ToolkitGuardIsWindowsTerminal }
+    $script:ToolkitGuardVtOk = $vtReady
 
     # 4. No-scroll alternate buffer (interactive, VT-capable, not redirected, no /AllowScroll)
     $noScroll = $false
@@ -893,7 +909,7 @@ function Exit-ToolkitSessionGuards {
 # >>> COMPONENT components/shared/Toolkit-Activity.ps1
 # ============================================================================
 # Component : Toolkit-Activity
-# Version   : 1.0.1
+# Version   : 1.0.2
 # Requires  : Windows PowerShell 5.1 or PowerShell 7.x, Set-StrictMode 2.0 safe
 # Depends on: optional console/Toolkit-SessionGuards.ps1 (Set-ToolkitTaskbarProgress,
 #             used for the Windows Terminal tab/taskbar indicator when loaded)
@@ -938,6 +954,10 @@ function Exit-ToolkitSessionGuards {
 # writes the OEM code page; both are detected. The program is never killed:
 # if the script is stopped with Ctrl+C the program keeps running and a warning
 # says so.
+#
+# 1.0.2: arguments are quoted with the Windows (CommandLineToArgvW) rules, so a
+# value ending in a backslash ("C:\Mount Dir\") no longer swallows its closing
+# quote; an exit code that cannot be read is reported as -1, never as 0.
 #
 # Call Stop-ToolkitActivity in the outermost finally block, BEFORE
 # Exit-ToolkitSessionGuards, so the title and taskbar are restored first.
@@ -1229,7 +1249,26 @@ function ConvertTo-ToolkitArgumentString {
         $s = [string]$a
         if ($s.Length -eq 0) { $parts.Add('""'); continue }
         if ($s.IndexOfAny([char[]]@(' ', "`t", '"')) -ge 0) {
-            $s = '"' + $s.Replace('"', '\"') + '"'
+            # CommandLineToArgvW / C runtime rules: backslashes are literal unless they
+            # come before a quote. Before an embedded quote they are doubled and the
+            # quote is escaped; before the closing quote they are doubled.
+            $sb = New-Object System.Text.StringBuilder
+            [void]$sb.Append([char]34)
+            $bs = 0
+            foreach ($ch in $s.ToCharArray()) {
+                if ($ch -eq [char]92) { $bs++; continue }
+                if ($ch -eq [char]34) {
+                    [void]$sb.Append([char]92, (2 * $bs) + 1)
+                    [void]$sb.Append([char]34)
+                    $bs = 0
+                    continue
+                }
+                if ($bs -gt 0) { [void]$sb.Append([char]92, $bs); $bs = 0 }
+                [void]$sb.Append($ch)
+            }
+            if ($bs -gt 0) { [void]$sb.Append([char]92, 2 * $bs) }
+            [void]$sb.Append([char]34)
+            $s = $sb.ToString()
         }
         $parts.Add($s)
     }
@@ -1427,7 +1466,9 @@ function Invoke-ToolkitProcessWithActivity {
         }
 
         $proc.WaitForExit()
-        $exitCode = [int]$proc.ExitCode
+        # Never turn an unreadable exit code into 0 (success): keep -1 instead
+        $ec = $proc.ExitCode
+        if ($null -ne $ec) { $exitCode = [int]$ec }
     } finally {
         Clear-ToolkitActivityStatus
         if ($null -ne $fs) { try { $fs.Dispose() } catch {} }
@@ -1828,7 +1869,7 @@ function Test-ToolkitFreeMemory {
 # >>> COMPONENT components/shared/Toolkit-Log.ps1
 # ============================================================================
 # Component : Toolkit-Log
-# Version   : 1.0.0
+# Version   : 1.0.1
 # Requires  : Windows PowerShell 5.1 or PowerShell 7.x, Set-StrictMode 2.0 safe
 # Depends on: nothing
 # Purpose   : Default UTF-8 (no BOM) debug log + Start-Transcript, opt-out with
@@ -1843,6 +1884,9 @@ function Test-ToolkitFreeMemory {
 #             output is not written to the transcript a second time.
 # Source    : Write-ToolkitLog.ps1 from the Audit Mode / Sysprep repo, v3.1.0.
 #             The fallback folder name is now a parameter instead of fixed.
+#             1.0.1: Start-Transcript uses -LiteralPath. With -Path, a folder name
+#             with [ or ] (for example "Tools [2025]") is read as a wildcard and
+#             the transcript silently did not start.
 # ============================================================================
 Set-StrictMode -Version 2.0
 
@@ -1880,7 +1924,7 @@ function Initialize-ToolkitLog {
     foreach ($dir in $candidates) {
         try {
             if (-not (Test-Path -LiteralPath $dir)) {
-                New-Item -ItemType Directory -Path $dir -Force -ErrorAction Stop | Out-Null
+                [void][System.IO.Directory]::CreateDirectory($dir)
             }
             $probe = Join-Path $dir ('.write_test_' + [Guid]::NewGuid().ToString('N'))
             [System.IO.File]::WriteAllText($probe, 'ok', $script:ToolkitUtf8NoBom)
@@ -1918,7 +1962,7 @@ function Initialize-ToolkitLog {
     }
 
     try {
-        Start-Transcript -Path $script:ToolkitTranscriptPath -Force -ErrorAction Stop | Out-Null
+        Start-Transcript -LiteralPath $script:ToolkitTranscriptPath -Force -ErrorAction Stop | Out-Null
         $script:ToolkitTranscriptOn = $true
     } catch {
         $script:ToolkitTranscriptOn = $false
@@ -2077,7 +2121,7 @@ function Get-ToolkitPendingReboot {
 # >>> COMPONENT components/Common-Helpers.ps1
 # ============================================================================
 # Component : Common-Helpers
-# Version   : 3.3.0
+# Version   : 3.4.0
 # Requires  : Windows PowerShell 5.1 or PowerShell 7.x, Set-StrictMode 2.0 safe
 # Depends on: components/shared/Toolkit-SafeHelpers.ps1, Toolkit-Log.ps1
 # Purpose   : Shared StrictMode 2.0 utilities for Windows 10 & 11 Audit Mode / Sysprep
@@ -2158,7 +2202,7 @@ function Clear-Ps7AppxProxyTemp {
 # >>> COMPONENT components/Check-OsAndAuditState.ps1
 # ============================================================================
 # Component : Check-OsAndAuditState
-# Version   : 3.3.0
+# Version   : 3.4.0
 # Requires  : Windows PowerShell 5.1 or PowerShell 7.x, Set-StrictMode 2.0 safe
 # Depends on: components/shared/Toolkit-SafeHelpers.ps1, Toolkit-Log.ps1,
 #             Toolkit-PendingReboot.ps1 (Get-PendingRebootAndServicingState)
@@ -2361,12 +2405,65 @@ function Get-PendingRebootAndServicingState {
         FreeSpaceGb          = $freeGb
     }
 }
+
+function Get-SysprepAnswerFileState {
+    # Read-only. Windows Setup looks for an answer file in a fixed order (Microsoft Learn,
+    # "Windows Setup Automation Overview", implicit answer file search order): the
+    # HKLM\SYSTEM\Setup UnattendFile value, %WINDIR%\Panther\Unattend, %WINDIR%\Panther
+    # (the cached copy of the file used to install Windows), %WINDIR%\System32\Sysprep
+    # and the root of %SYSTEMDRIVE%. A file left there is used again after Sysprep. One
+    # that contains <Reseal><Mode>Audit</Mode> sends the PC back to Audit Mode instead
+    # of OOBE. Learn also says to delete the cached Panther copy before delivery.
+    param(
+        [Parameter(Mandatory = $false)]
+        [string]$WinDir = $env:SystemRoot,
+        [Parameter(Mandatory = $false)]
+        [string]$SystemDrive = ''
+    )
+    if ([string]::IsNullOrWhiteSpace($WinDir)) { $WinDir = 'C:\Windows' }
+    if ([string]::IsNullOrWhiteSpace($SystemDrive)) { $SystemDrive = Get-SystemDriveRoot }
+    $candidates = @()
+    $regFile = [string](Get-ToolkitRegValue -Path 'HKLM:\SYSTEM\Setup' -Name 'UnattendFile' -DefaultValue '')
+    if (-not [string]::IsNullOrWhiteSpace($regFile)) { $candidates += [Environment]::ExpandEnvironmentVariables($regFile) }
+    $candidates += @(
+        (Join-Path $WinDir 'Panther\Unattend\Unattend.xml'),
+        (Join-Path $WinDir 'Panther\Unattend\Autounattend.xml'),
+        (Join-Path $WinDir 'Panther\Unattend.xml'),
+        (Join-Path $WinDir 'Panther\Autounattend.xml'),
+        (Join-Path $WinDir 'System32\Sysprep\Unattend.xml'),
+        (Join-Path $WinDir 'System32\Sysprep\Autounattend.xml'),
+        (Join-Path ($SystemDrive + '\') 'Unattend.xml'),
+        (Join-Path ($SystemDrive + '\') 'Autounattend.xml')
+    )
+    $found = @()
+    $resealToAudit = @()
+    $seen = @{}
+    foreach ($c in $candidates) {
+        if ([string]::IsNullOrWhiteSpace($c)) { continue }
+        $key = $c.ToLowerInvariant()
+        if ($seen.ContainsKey($key)) { continue }
+        $seen[$key] = $true
+        if (-not (Test-Path -LiteralPath $c -PathType Leaf)) { continue }
+        $found += $c
+        try {
+            $text = [System.IO.File]::ReadAllText($c)
+            # <Reseal> ... <Mode>Audit</Mode> ... </Reseal> (namespace prefixes allowed)
+            if ($text -match '(?is)<(\w+:)?Reseal\b[^>]*>.*?<(\w+:)?Mode>\s*Audit\s*</(\w+:)?Mode>.*?</(\w+:)?Reseal>') {
+                $resealToAudit += $c
+            }
+        } catch {}
+    }
+    return [PSCustomObject]@{
+        Files         = @($found)
+        ResealToAudit = @($resealToAudit)
+    }
+}
 # <<< COMPONENT components/Check-OsAndAuditState.ps1
 
 # >>> COMPONENT components/Check-AutopilotReadiness.ps1
 # ============================================================================
 # Component : Check-AutopilotReadiness
-# Version   : 3.3.0
+# Version   : 3.4.0
 # Requires  : Windows PowerShell 5.1 or PowerShell 7.x, Set-StrictMode 2.0 safe
 # Depends on: components/shared/Toolkit-SafeHelpers.ps1, Toolkit-Log.ps1
 # Purpose   : Edition, TPM 2.0/1.2, UEFI 2023, Policy Tattoos, WinRE, Users & AV
@@ -2380,9 +2477,11 @@ function Get-AutopilotPreProvisionReadiness {
     )
 
     $supportedEditions = @(
-        'Professional', 'ProfessionalWorkstation', 'ProfessionalEducation',
-        'Enterprise', 'EnterpriseS', 'EnterpriseSN', 'EnterpriseN',
-        'IoTEnterprise', 'IoTEnterpriseS', 'Education', 'EducationN', 'ProfessionalN'
+        'Professional', 'ProfessionalN', 'ProfessionalWorkstation', 'ProfessionalWorkstationN',
+        'ProfessionalEducation', 'ProfessionalEducationN',
+        'Enterprise', 'EnterpriseN', 'EnterpriseS', 'EnterpriseSN',
+        'IoTEnterprise', 'IoTEnterpriseK', 'IoTEnterpriseS', 'IoTEnterpriseSK',
+        'Education', 'EducationN'
     )
     $editionSupported = ($supportedEditions -contains $EditionID)
 
@@ -2590,7 +2689,7 @@ function Get-AutopilotPreProvisionReadiness {
 # >>> COMPONENT components/Check-OfflineNetwork.ps1
 # ============================================================================
 # Component : Check-OfflineNetwork
-# Version   : 3.3.0
+# Version   : 3.4.0
 # Requires  : Windows PowerShell 5.1 or PowerShell 7.x, Set-StrictMode 2.0 safe
 # Depends on: components/shared/Toolkit-SafeHelpers.ps1, Toolkit-Log.ps1
 # Purpose   : 3-tier correlated offline network verification
@@ -2704,7 +2803,7 @@ function Test-OfflineNetworkState {
 # >>> COMPONENT components/Check-BitLocker.ps1
 # ============================================================================
 # Component : Check-BitLocker
-# Version   : 3.3.0
+# Version   : 3.4.0
 # Requires  : Windows PowerShell 5.1 or PowerShell 7.x, Set-StrictMode 2.0 safe
 # Depends on: components/shared/Toolkit-SafeHelpers.ps1, Toolkit-Log.ps1
 # Purpose   : 3-tier locale-independent fixed-volume BitLocker check (0x80310039)
@@ -2853,12 +2952,24 @@ function Test-AllFixedVolumesDecrypted {
 # >>> COMPONENT components/Check-AppxParity.ps1
 # ============================================================================
 # Component : Check-AppxParity
-# Version   : 3.3.0
+# Version   : 3.4.0
 # Requires  : Windows PowerShell 5.1 or PowerShell 7.x, Set-StrictMode 2.0 safe
 # Depends on: components/shared/Toolkit-SafeHelpers.ps1, Toolkit-Log.ps1
 # Purpose   : Build-aware Store AppX provisioning parity check (0x80073cf2 / KB2769827)
 # ============================================================================
 Set-StrictMode -Version 2.0
+
+function Test-AppxUserEntryInstalled {
+    # True for Installed and Installed(pending removal), which both still trigger
+    # 0x80073cf2. Staged, Paused and other states return $false.
+    param($Entry)
+    if ($null -eq $Entry) { return $false }
+    $iState = [string](Get-ToolkitSafeProperty -InputObject $Entry -PropertyName 'InstallState' -DefaultValue '')
+    if ($iState -match '^Installed') { return $true }
+    if (-not [string]::IsNullOrEmpty($iState)) { return $false }
+    $eStr = [string]$Entry
+    return ($eStr -match '(\]:\s*|\[|^\s*)Installed\b')
+}
 
 function Get-AppxProvisioningState {
     param(
@@ -2929,9 +3040,11 @@ function Get-AppxProvisioningState {
                     $pui = @(Get-ToolkitSafeProperty -InputObject $up -PropertyName 'PackageUserInformation' -DefaultValue @())
                     $isInstalled = $false
                     foreach ($entry in $pui) {
-                        $eStr = [string]$entry
-                        $iState = [string](Get-ToolkitSafeProperty -InputObject $entry -PropertyName 'InstallState' -DefaultValue '')
-                        if (($iState -match '^Installed') -or ($eStr -match '\[Installed')) {
+                        # Windows PowerShell gives PackageUserInformation objects with an
+                        # InstallState. PowerShell 7 loads Appx through the Windows
+                        # PowerShell compatibility session, and there each entry can arrive
+                        # as text such as "S-1-5-21-...-500 [Administrator]: Installed".
+                        if (Test-AppxUserEntryInstalled -Entry $entry) {
                             $isInstalled = $true
                             break
                         }
@@ -2984,17 +3097,60 @@ function Get-AppxProvisioningMismatches {
 # >>> COMPONENT components/Lock-StorePolicy.ps1
 # ============================================================================
 # Component : Lock-StorePolicy
-# Version   : 3.3.0
+# Version   : 3.4.0
 # Requires  : Windows PowerShell 5.1 or PowerShell 7.x, Set-StrictMode 2.0 safe
 # Depends on: components/shared/Toolkit-SafeHelpers.ps1, Toolkit-Log.ps1
-# Purpose   : Temporary Store AutoDownload=2 lock & zero-tattoo cleanup for Intune
+# Purpose   : Temporary Store AutoDownload=2 lock & zero-tattoo cleanup for Intune.
+#             3.4.0: what was there before the lock (an AutoDownload value that the
+#             image sets on purpose, or no value) is remembered under
+#             HKLM\SOFTWARE\AuditModeSysprepToolkit, PreviousStoreAutoDownload
+#             (-1 = no value), and put back on removal instead of always deleting.
+#             The marker key is removed again, so nothing is left behind.
 # ============================================================================
 Set-StrictMode -Version 2.0
 
-$script:StorePolicyKey = 'HKLM:\SOFTWARE\Policies\Microsoft\WindowsStore'
+$script:StorePolicyKey  = 'HKLM:\SOFTWARE\Policies\Microsoft\WindowsStore'
+$script:StoreMarkerKey  = 'HKLM:\SOFTWARE\AuditModeSysprepToolkit'
+$script:StoreMarkerName = 'PreviousStoreAutoDownload'
+
+function Get-StoreLockMarker {
+    # Returns $null when no marker exists, -1 when AutoDownload had no value before the
+    # lock, otherwise the AutoDownload value that was set before this toolkit locked it.
+    $raw = Get-ToolkitRegValue -Path $script:StoreMarkerKey -Name $script:StoreMarkerName -DefaultValue $null
+    if ($null -eq $raw) { return $null }
+    $n = 0
+    if ([int]::TryParse([string]$raw, [ref]$n)) { return $n }
+    return $null
+}
+
+function Remove-StoreLockMarker {
+    try {
+        if (Test-Path -LiteralPath $script:StoreMarkerKey) {
+            Remove-Item -LiteralPath $script:StoreMarkerKey -Recurse -Force -ErrorAction Stop
+        }
+    } catch {}
+}
 
 function Set-StoreAutoDownloadLock {
     try {
+        # Record, once, what was there before this toolkit locked the Store: the earlier
+        # AutoDownload value, or -1 for "no value". A second run of the Start script finds
+        # the marker and leaves it alone, so it never records its own lock as "earlier".
+        if ($null -eq (Get-StoreLockMarker)) {
+            $existing = Get-ToolkitRegValue -Path $script:StorePolicyKey -Name 'AutoDownload' -DefaultValue $null
+            $prev = -1
+            if ($null -ne $existing) {
+                $n = 0
+                if ([int]::TryParse([string]$existing, [ref]$n)) { $prev = $n }
+            }
+            if (-not (Test-Path -LiteralPath $script:StoreMarkerKey)) {
+                New-Item -Path $script:StoreMarkerKey -Force -ErrorAction Stop | Out-Null
+            }
+            New-ItemProperty -Path $script:StoreMarkerKey -Name $script:StoreMarkerName -Value $prev -PropertyType DWord -Force -ErrorAction Stop | Out-Null
+            if ($prev -ge 0) {
+                Write-ToolkitLog ('[INFO] Store AutoDownload was already ' + $prev + ' before this run; Run-Sysprep.cmd puts that value back instead of deleting it.') 'DarkCyan'
+            }
+        }
         if (-not (Test-Path -LiteralPath $script:StorePolicyKey)) {
             New-Item -Path $script:StorePolicyKey -Force -ErrorAction Stop | Out-Null
         }
@@ -3015,10 +3171,33 @@ function Write-StoreLockReminder {
     Write-ToolkitLog ('[REMINDER] Store AutoDownload=' + $current + ' is still set under HKLM\SOFTWARE\Policies\Microsoft\WindowsStore.') 'Yellow'
     Write-ToolkitLog '           Run-Sysprep.cmd removes it automatically when it launches sysprep.exe. If you seal any other way,' 'Yellow'
     Write-ToolkitLog '           delete that value first or the deployed PC keeps Store automatic app updates turned off.' 'Yellow'
+    $prev = Get-StoreLockMarker
+    if ($null -ne $prev -and $prev -ge 0) {
+        Write-ToolkitLog ('           (It was ' + $prev + ' before the Start script: set it back to ' + $prev + ' instead of deleting it, then delete HKLM\SOFTWARE\AuditModeSysprepToolkit.)') 'Yellow'
+    } elseif ($null -ne $prev) {
+        Write-ToolkitLog '           Also delete the helper key HKLM\SOFTWARE\AuditModeSysprepToolkit.' 'Yellow'
+    }
 }
 
 function Remove-StoreAutoDownloadLock {
+    # Removes the temporary lock. When the Start script recorded an earlier value, that
+    # value is written back instead. Returns $true when the result is verified.
     try {
+        $prev = Get-StoreLockMarker
+        if ($null -ne $prev -and $prev -ge 0) {
+            if (-not (Test-Path -LiteralPath $script:StorePolicyKey)) {
+                New-Item -Path $script:StorePolicyKey -Force -ErrorAction Stop | Out-Null
+            }
+            New-ItemProperty -Path $script:StorePolicyKey -Name 'AutoDownload' -Value $prev -PropertyType DWord -Force -ErrorAction Stop | Out-Null
+            $check = Get-ToolkitRegValue -Path $script:StorePolicyKey -Name 'AutoDownload' -DefaultValue $null
+            $ok = ($null -ne $check -and [int]$check -eq $prev)
+            if ($ok) {
+                Remove-StoreLockMarker
+                Write-ToolkitLog ('[INFO] Store AutoDownload restored to its earlier value ' + $prev + ' (it was set before the Start script).') 'DarkCyan'
+            }
+            return $ok
+        }
+
         if (Test-Path -LiteralPath $script:StorePolicyKey) {
             $existing = Get-ToolkitRegValue -Path $script:StorePolicyKey -Name 'AutoDownload' -DefaultValue $null
             if ($null -ne $existing) {
@@ -3035,6 +3214,7 @@ function Remove-StoreAutoDownloadLock {
                 }
             }
         }
+        Remove-StoreLockMarker
 
         $after = Get-ToolkitRegValue -Path $script:StorePolicyKey -Name 'AutoDownload' -DefaultValue $null
         return ($null -eq $after)
@@ -3047,7 +3227,7 @@ function Remove-StoreAutoDownloadLock {
 # >>> COMPONENT components/AuditMode-StartCheck.ps1
 # ============================================================================
 # Component : AuditMode-StartCheck
-# Version   : 3.3.0
+# Version   : 3.4.0
 # Requires  : Windows PowerShell 5.1 or PowerShell 7.x, Set-StrictMode 2.0 safe
 # Depends on: every other component embedded in
 #             RUN-IMMEDIATELY-NO-INTERNET-AUDIT-MODE-START.cmd
@@ -3213,7 +3393,8 @@ function Invoke-AuditModeStartCheck {
             Write-ToolkitLog '  4. Run Run-Sysprep.cmd and choose [1] Reseal to OOBE ONLY (/oobe /shutdown) for Autopilot Pre-provisioning.' 'White'
             Write-ToolkitLog '[REMINDER] The temporary Store AutoDownload=2 lock is removed ONLY by Run-Sysprep.cmd when it launches sysprep.exe.' 'Yellow'
             Write-ToolkitLog '           If you seal with the Sysprep GUI instead, first delete HKLM\SOFTWARE\Policies\Microsoft\WindowsStore\AutoDownload,' 'Yellow'
-            Write-ToolkitLog '           otherwise the deployed PC keeps Microsoft Store automatic app updates turned off.' 'Yellow'
+            Write-ToolkitLog '           otherwise the deployed PC keeps Microsoft Store automatic app updates turned off. Also delete the' 'Yellow'
+            Write-ToolkitLog '           helper key HKLM\SOFTWARE\AuditModeSysprepToolkit (it remembers what AutoDownload was before).' 'Yellow'
             $exitCode = 0
         }
     } catch {
@@ -3233,7 +3414,7 @@ function Invoke-AuditModeStartCheck {
         # Leave the No-Scroll buffer and replay the session output BEFORE the close prompt,
         # so the operator can scroll back and copy text while the window waits.
         Stop-ToolkitActivity -Result $activityResult
-            Exit-ToolkitSessionGuards
+        Exit-ToolkitSessionGuards
         if ($env:TOOLKIT_NONINTERACTIVE -ne '1') {
             Wait-ToolkitExitKey -PausedFlagPath $env:TOOLKIT_PAUSED_FLAG
         }
