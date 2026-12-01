@@ -1,6 +1,6 @@
 # ============================================================================
 # Component : AuditMode-StartCheck
-# Version   : 3.3.0
+# Version   : 3.4.0
 # Requires  : Windows PowerShell 5.1 or PowerShell 7.x, Set-StrictMode 2.0 safe
 # Depends on: every other component embedded in
 #             RUN-IMMEDIATELY-NO-INTERNET-AUDIT-MODE-START.cmd
@@ -166,7 +166,8 @@ function Invoke-AuditModeStartCheck {
             Write-ToolkitLog '  4. Run Run-Sysprep.cmd and choose [1] Reseal to OOBE ONLY (/oobe /shutdown) for Autopilot Pre-provisioning.' 'White'
             Write-ToolkitLog '[REMINDER] The temporary Store AutoDownload=2 lock is removed ONLY by Run-Sysprep.cmd when it launches sysprep.exe.' 'Yellow'
             Write-ToolkitLog '           If you seal with the Sysprep GUI instead, first delete HKLM\SOFTWARE\Policies\Microsoft\WindowsStore\AutoDownload,' 'Yellow'
-            Write-ToolkitLog '           otherwise the deployed PC keeps Microsoft Store automatic app updates turned off.' 'Yellow'
+            Write-ToolkitLog '           otherwise the deployed PC keeps Microsoft Store automatic app updates turned off. Also delete the' 'Yellow'
+            Write-ToolkitLog '           helper key HKLM\SOFTWARE\AuditModeSysprepToolkit (it remembers what AutoDownload was before).' 'Yellow'
             $exitCode = 0
         }
     } catch {
@@ -186,7 +187,7 @@ function Invoke-AuditModeStartCheck {
         # Leave the No-Scroll buffer and replay the session output BEFORE the close prompt,
         # so the operator can scroll back and copy text while the window waits.
         Stop-ToolkitActivity -Result $activityResult
-            Exit-ToolkitSessionGuards
+        Exit-ToolkitSessionGuards
         if ($env:TOOLKIT_NONINTERACTIVE -ne '1') {
             Wait-ToolkitExitKey -PausedFlagPath $env:TOOLKIT_PAUSED_FLAG
         }

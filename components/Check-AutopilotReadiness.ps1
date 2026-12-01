@@ -1,6 +1,6 @@
 # ============================================================================
 # Component : Check-AutopilotReadiness
-# Version   : 3.3.0
+# Version   : 3.4.0
 # Requires  : Windows PowerShell 5.1 or PowerShell 7.x, Set-StrictMode 2.0 safe
 # Depends on: components/shared/Toolkit-SafeHelpers.ps1, Toolkit-Log.ps1
 # Purpose   : Edition, TPM 2.0/1.2, UEFI 2023, Policy Tattoos, WinRE, Users & AV
@@ -14,9 +14,11 @@ function Get-AutopilotPreProvisionReadiness {
     )
 
     $supportedEditions = @(
-        'Professional', 'ProfessionalWorkstation', 'ProfessionalEducation',
-        'Enterprise', 'EnterpriseS', 'EnterpriseSN', 'EnterpriseN',
-        'IoTEnterprise', 'IoTEnterpriseS', 'Education', 'EducationN', 'ProfessionalN'
+        'Professional', 'ProfessionalN', 'ProfessionalWorkstation', 'ProfessionalWorkstationN',
+        'ProfessionalEducation', 'ProfessionalEducationN',
+        'Enterprise', 'EnterpriseN', 'EnterpriseS', 'EnterpriseSN',
+        'IoTEnterprise', 'IoTEnterpriseK', 'IoTEnterpriseS', 'IoTEnterpriseSK',
+        'Education', 'EducationN'
     )
     $editionSupported = ($supportedEditions -contains $EditionID)
 

@@ -1,6 +1,6 @@
 # ============================================================================
 # Component : Decode-SysprepErrors
-# Version   : 3.3.0
+# Version   : 3.4.0
 # Requires  : Windows PowerShell 5.1 or PowerShell 7.x, Set-StrictMode 2.0 safe
 # Depends on: components/shared/Toolkit-SafeHelpers.ps1, Toolkit-Log.ps1
 # Purpose   : Panther setuperr.log HRESULT decoder & Mode [2] pre-generalize cleanup
@@ -17,6 +17,18 @@ function Get-SysprepPantherLogPaths {
         (Join-Path $winDir 'Panther\setuperr.log'),
         (Join-Path $winDir 'Panther\UnattendGC\setuperr.log')
     )
+}
+
+function Test-SysprepSealedImageState {
+    # True when ImageState shows that Sysprep finished and the next start goes to OOBE:
+    # IMAGE_STATE_SPECIALIZE_RESEAL_TO_OOBE (/oobe) or IMAGE_STATE_GENERALIZE_RESEAL_TO_OOBE
+    # (/generalize /oobe). Microsoft Learn, "Windows Setup States".
+    param(
+        [Parameter(Mandatory = $false)]
+        [AllowEmptyString()]
+        [string]$ImageState = ''
+    )
+    return ($ImageState -match '^IMAGE_STATE_(SPECIALIZE|GENERALIZE)_RESEAL_TO_OOBE$')
 }
 
 function Test-NewSysprepErrorLog {

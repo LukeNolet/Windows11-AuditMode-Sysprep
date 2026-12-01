@@ -7,18 +7,64 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+## [3.4.0] - 2026-12-01
+
+### Fixed
+- **The Store lock comes back when Sysprep does not seal the PC.** `Run-Sysprep.cmd`
+  removed `AutoDownload = 2` before starting `sysprep.exe`; when Sysprep then failed
+  (non-zero exit), was stopped with Ctrl+C, or an error ended the run, the PC stayed in
+  Audit Mode with Store app updates allowed again, which is what causes `0x80073cf2` on the
+  next try. The lock is now put back in those cases.
+- **`ImageState` is checked after `sysprep.exe`.** Exit code `0` with `ImageState` still in
+  Audit Mode is now reported as not sealed (exit `9`). `IMAGE_STATE_SPECIALIZE_RESEAL_TO_OOBE`
+  and `IMAGE_STATE_GENERALIZE_RESEAL_TO_OOBE` mean sealed (Microsoft Learn, Windows Setup
+  States). When `ImageState` cannot be read the lock is not put back, so a sealed PC is
+  never delivered with Store updates off. When `setuperr.log` has errors but `ImageState`
+  shows the PC sealed, the window no longer waits for a key while Windows shuts down.
+- **`sysprep.exe` is found before anything changes.** Exit `8` used to come after the Store
+  policy had been removed and, in Mode 2, after the update cache, Temp folders and Panther
+  logs had been emptied. It is now checked first and nothing is changed.
+- **A Store `AutoDownload` value that the image already had is put back**, not deleted.
+  The Start script records the earlier value (or "no value") once in
+  `HKLM\SOFTWARE\AuditModeSysprepToolkit\PreviousStoreAutoDownload`; `Run-Sysprep.cmd`
+  restores it and deletes the helper key.
+- **Store app parity on PowerShell 7.** Appx loads through the Windows PowerShell
+  compatibility session there, and `PackageUserInformation` can arrive as text
+  (`S-1-5-21-... [Administrator]: Installed`). That text did not match, so every per-user
+  app looked "not installed" and mismatches were missed. New `Test-AppxUserEntryInstalled`
+  reads both forms.
+- Autopilot edition list adds the N and K variants (`ProfessionalWorkstationN`,
+  `ProfessionalEducationN`, `IoTEnterpriseK`, `IoTEnterpriseSK`), which got a false warning.
+- Start check: wrong indentation in the `finally` block.
+- `tools/sync-components.mjs` had lost its "Source of truth" header lines compared with
+  the shared repository; copied again unchanged.
+
 ### Added
+- **Answer file check** in `Run-Sysprep.cmd` (warning only, `Get-SysprepAnswerFileState`):
+  lists `Unattend.xml` / `Autounattend.xml` that Windows Setup would use again after Sysprep
+  (the `HKLM\SYSTEM\Setup` `UnattendFile` value, `%WINDIR%\Panther\Unattend`,
+  `%WINDIR%\Panther`, `%WINDIR%\System32\Sysprep`, the system drive root) and names any that
+  contain `<Reseal><Mode>Audit</Mode>`, which can send the PC back to Audit Mode.
+- **Pester tests:** `tests/AuditMode.Tests.ps1` (Pester 5, every call that would read or change the PC
+  is mocked) and `tests/Invoke-PesterTests.ps1`, which finds or installs Pester 5 and
+  exits with the number of failures. The new `.github/workflows/pester-tests.yml` runs them
+  on Windows with Windows PowerShell 5.1 (64-bit and 32-bit) and PowerShell 7.
+- README: step-by-step tables for both scripts, every change they make, the `[DIAG]`
+  decoder codes, the helper key, the repository layout including the web console and
+  tests; Sources add Microsoft Learn "Windows Setup Automation Overview".
 - `tools/check-shared-drift.mjs` from Powershell-sub-components 1.3.4, run by the
   updated `verify-toolkit.yml`: CI checks out the shared repository and fails if any
   shared component, the launcher block, a check script, the workflow or
   `.gitattributes` differs from it.
 
 ### Changed
+- **Shared components from Powershell-sub-components 1.3.5:** `tools/launcher-block.cmd`
+  (LAUNCHER v1 fixes: an unreadable PowerShell exit code is no longer reported as `0`,
+  Ctrl+C maps to exit `1`), `Toolkit-Activity` 1.0.2, `Toolkit-SessionGuards` 1.0.1 and
+  `Toolkit-Log` 1.0.1 (transcript works in folders whose name contains `[` or `]`),
+  copied unchanged and re-embedded with `node tools/sync-components.mjs` and
+  `node tools/sync-launcher.mjs`.
 - `.gitattributes` replaced with the shared copy (adds the language-bar comment).
-
-### Fixed
-- `tools/sync-components.mjs` had lost its "Source of truth" header lines compared with
-  the shared repository; copied again unchanged.
 
 ## [3.3.0] - 2026-12-01
 

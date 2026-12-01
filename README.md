@@ -2,7 +2,7 @@
 
 ![OS](https://img.shields.io/badge/OS-Windows%2010%20%7C%20Windows%2011-0078D4?logo=windows)
 ![PowerShell](https://img.shields.io/badge/PowerShell-5.1%20%7C%207-5391FE?logo=powershell)
-![Release](https://img.shields.io/badge/Release-v3.3.0-blue)
+![Release](https://img.shields.io/badge/Release-v3.4.0-blue)
 ![License](https://img.shields.io/badge/License-MIT-green)
 
 Two PowerShell scripts for preparing a Windows 10 or Windows 11 PC in Audit Mode and
@@ -45,7 +45,79 @@ drive; nothing else is needed.
      unexpected `GeneralizationState` are present.
 
 If you seal with the Sysprep window instead of `Run-Sysprep.cmd`, delete the
-`AutoDownload` policy value first, or the deployed PC keeps Store app updates turned off.
+`AutoDownload` policy value first (or set it back to the value it had before, see below)
+and the helper key `HKLM\SOFTWARE\AuditModeSysprepToolkit`, or the deployed PC keeps
+Store app updates turned off.
+
+---
+
+## What each script does, step by step
+
+Each step prints a `[HH:mm:ss] Step N of 6` line, then `[PASS]`, `[WARN]`, `[BLOCKER]`,
+`[INFO]` or `[ERROR]` lines. Everything on screen also goes to the log.
+
+### `RUN-IMMEDIATELY-NO-INTERNET-AUDIT-MODE-START.cmd`
+
+| Step | What it checks or does | Result |
+| :--- | :--- | :--- |
+| 1 | Windows build, `SYSTEM` account, Audit Mode (`ImageState`, `AuditBoot`), `CleanupState`, upgraded install (`HKLM\SYSTEM\Setup\Upgrade`), Active Directory, Microsoft Entra ID (`dsregcmd /status`) and Intune/MDM enrollments (`HKLM\SOFTWARE\Microsoft\Enrollments`) | Any blocker stops the run with exit `2` and nothing is changed |
+| 2 | Edition, TPM (`Win32_Tpm`, `Get-Tpm`), UEFI, Secure Boot and the Windows UEFI CA 2023 certificate (`db` variable, `UEFICA2023Status`) | Warnings only |
+| 3 | Network: physical adapters that are up and default routes (`Get-NetAdapter`/`Get-NetRoute`, then `Win32_NetworkAdapterConfiguration`, then .NET) | Warning when online |
+| 4 | BitLocker / device encryption on every fixed volume (`Get-BitLockerVolume`, then `Win32_EncryptableVolume`, then `manage-bde`) | Warning (it blocks only `Run-Sysprep.cmd`) |
+| 5 | **Change:** sets `HKLM\SOFTWARE\Policies\Microsoft\WindowsStore\AutoDownload = 2` and records what was there before (see below) | Warning if the value cannot be verified |
+| 6 | Store app parity: apps installed for a user but not provisioned, or newer than the provisioned copy (`Get-AppxProvisionedPackage`, `Get-AppxPackage -AllUsers`). Each line shows the `Remove-AppxPackage` command | Warning (it blocks only Mode 2) |
+
+It ends with a summary (`Hard Blockers=0, Warnings=N`), the next steps and a reminder
+about the Store policy.
+
+### `Run-Sysprep.cmd`
+
+| Check | What it checks | Result |
+| :--- | :--- | :--- |
+| 1 | Same gate as step 1 above | Blocker (exit `2`) |
+| 2 | Free space on the system drive (5 GB minimum), pending restart (shared `Toolkit-PendingReboot`), DISM or TiWorker running, `PendingFileRenameOperations` | Blocker; pending file renames only warn |
+| 3 | BitLocker / device encryption on every fixed volume | Blocker (Sysprep error `0x80310039`) |
+| 4 | Edition, TPM, Secure Boot and Windows UEFI CA 2023, extra local user accounts and profile folders under `Users`, leftover WSUS, Windows Update and telemetry policies, third-party antivirus or endpoint security (Security Center), Windows Recovery Environment (`reagentc /info`) and an offline Autopilot profile (`%WINDIR%\Provisioning\Autopilot\AutopilotConfigurationFile.json`) | Warnings and information; third-party security blocks Mode 2 |
+| 5 | Store app parity, as above | Blocks Mode 2 only |
+| 5b | Battery (`Win32_Battery`) | Warning on battery |
+| 6 | Network state | Information |
+| - | Answer files that Windows Setup would use again after Sysprep: the `HKLM\SYSTEM\Setup` `UnattendFile` value, `%WINDIR%\Panther\Unattend`, `%WINDIR%\Panther`, `%WINDIR%\System32\Sysprep` and the root of the system drive (`Unattend.xml`, `Autounattend.xml`). A file containing `<Reseal><Mode>Audit</Mode>` is named separately, because the PC can then start in Audit Mode again instead of OOBE | Warning only |
+
+Then it shows the menu `[1]` / `[2]` / `[C]`. Mode 2 is refused (exit `2`) while Store app
+parity cannot be verified or has mismatches, third-party security is present, or
+`GeneralizationState` is not `7`.
+
+After the typed word it:
+
+1. Checks that `%WINDIR%\System32\Sysprep\sysprep.exe` exists. If not, it stops with exit `8`
+   before changing anything.
+2. Removes the Store policy, or puts back the value the PC had before the Start script.
+3. Closes an open Sysprep window (`sysprep.exe` GUI).
+4. Mode 2 only: stops `wuauserv`, `bits`, `InstallService`, `UsoSvc` and `WaaSMedicSvc`,
+   and empties `%WINDIR%\SoftwareDistribution\Download`, `%WINDIR%\Temp`,
+   `%WINDIR%\System32\Sysprep\Panther` and `%TEMP%`. Its own log, transcript and the
+   launcher's temporary files are kept; `%TEMP%` is skipped when the script itself runs from there.
+5. Runs `sysprep.exe` and waits. It then reads `ImageState`: `IMAGE_STATE_SPECIALIZE_RESEAL_TO_OOBE`
+   or `IMAGE_STATE_GENERALIZE_RESEAL_TO_OOBE` means the PC is sealed.
+6. Checks the newest `setuperr.log` in `%WINDIR%\System32\Sysprep\Panther`, `%WINDIR%\Panther`
+   and `%WINDIR%\Panther\UnattendGC`. On failure a `[DIAG]` line names the log and explains
+   the known codes: `0x80073cf2` (Store app parity), `0x80310039` (BitLocker), `0x80070005`
+   (access denied), `0x80070020` (file in use), `0xC004D307` (rearm limit) and `0x80070002`
+   (missing component or unsupported upgrade). Otherwise it shows the last error line.
+
+**If Sysprep does not seal the PC** (non-zero exit, `ImageState` still in Audit Mode,
+Ctrl+C or an error after step 2), the Store policy lock is put back, so Store apps do not
+start updating while the PC is still in Audit Mode. When `ImageState` cannot be read the
+lock is not put back, so a sealed PC is never delivered with Store updates turned off.
+
+### The Store policy and the helper key
+
+The Start script records what `AutoDownload` was before it changed it, in
+`HKLM\SOFTWARE\AuditModeSysprepToolkit`, value `PreviousStoreAutoDownload` (`-1` means
+there was no value). `Run-Sysprep.cmd` uses it to put an earlier value (for example one
+that your image sets on purpose) back instead of deleting it, and then deletes the helper
+key. Running the Start script again keeps the first record. When a run ends without
+removing the lock (blocked, cancelled or `/NonInteractive`), a `[REMINDER]` line says so.
 
 ---
 
@@ -75,7 +147,7 @@ accounts, leftover policies, battery power and network state.
 | `1` | Error, not administrator, or UAC declined |
 | `2` | A safety check blocked the run. The Start script made no changes |
 | `8` | `sysprep.exe` not found |
-| `9` | `sysprep.exe` returned `0` but wrote errors to `Panther\setuperr.log` |
+| `9` | `sysprep.exe` returned `0` but wrote errors to `Panther\setuperr.log`, or `ImageState` shows the PC was not sealed |
 | `10` | `sysprep.exe` returned a non-zero exit code (the code is in the log and on screen) |
 
 ---
@@ -113,13 +185,26 @@ Pro or higher. Older builds use registry and per-user fallbacks where newer cmdl
 
 ## For developers
 
+| Path | What it is |
+| :--- | :--- |
+| `RUN-IMMEDIATELY-NO-INTERNET-AUDIT-MODE-START.cmd`, `Run-Sysprep.cmd` | The two tools. Standalone; the PowerShell inside is generated from `components\` |
+| `components\*.ps1` | The checks and the two entry points (`AuditMode-StartCheck.ps1`, `AuditMode-SysprepReseal.ps1`) |
+| `components\shared\*.ps1` | Verbatim copies of the shared toolkit components |
+| `tests\AuditMode.Tests.ps1`, `tests\Invoke-PesterTests.ps1` | Pester 5 unit tests (all PC access mocked; the Store policy tests use a throw-away `HKCU` key) |
+| `docs\Windows11_AuditMode_Sysprep_Guide.pdf` | Printable guide |
+| `src\`, `index.html` | React/Vite web console: pre-flight checklist, Store app parity view, error decoder, script workbench showing the real `components\` files, findings list. `npm run dev` starts it |
+| `tools\` | Launcher sync, component sync, shared-drift and verification scripts |
+
 * PowerShell source is in `components\`. Each `.cmd` embeds what it needs between
   `# >>> COMPONENT <path>` and `# <<< COMPONENT <path>` lines. Edit `components\`, then run
   `node tools/sync-components.mjs`. CI fails if the copies differ.
 * `components\shared\` holds verbatim copies of
   [Powershell-sub-components](https://github.com/LukeNolet/Powershell-sub-components-). Do not edit them here.
-* CI runs `tools/verify-toolkit.mjs`, `tools/sync-components.mjs --check` and
-  `tools/Test-ToolkitLaunchers.ps1` with Windows PowerShell 5.1 (64-bit and 32-bit) and PowerShell 7.
+* CI runs `tools/verify-toolkit.mjs`, `tools/sync-components.mjs --check`,
+  `tools/check-shared-drift.mjs` and `tools/Test-ToolkitLaunchers.ps1`, and the Pester
+  tests (`tests\Invoke-PesterTests.ps1`), with Windows PowerShell 5.1 (64-bit and 32-bit)
+  and PowerShell 7. Run the tests yourself with
+  `powershell -NoProfile -ExecutionPolicy Bypass -File tests\Invoke-PesterTests.ps1`.
 * AI assistants: read [GEMINI.md](GEMINI.md) first.
 
 ---
@@ -132,7 +217,8 @@ Pro or higher. Older builds use registry and per-user fallbacks where newer cmdl
 - [Sysprep (System Preparation) overview](https://learn.microsoft.com/en-us/windows-hardware/manufacture/desktop/sysprep--system-preparation--overview) - Microsoft Learn: what generalize removes, upgrade limits.
 - [Sysprep (Generalize) a Windows installation](https://learn.microsoft.com/en-us/windows-hardware/manufacture/desktop/sysprep--generalize--a-windows-installation) - Microsoft Learn: Mode 2.
 - [Sysprep command-line options](https://learn.microsoft.com/en-us/windows-hardware/manufacture/desktop/sysprep-command-line-options) - Microsoft Learn: `/oobe`, `/generalize`, `/shutdown`.
-- [Windows Setup states](https://learn.microsoft.com/en-us/windows-hardware/manufacture/desktop/windows-setup-states) - Microsoft Learn: `ImageState` values.
+- [Windows Setup states](https://learn.microsoft.com/en-us/windows-hardware/manufacture/desktop/windows-setup-states) - Microsoft Learn: `ImageState` values, including the `*_RESEAL_TO_OOBE` states that show Sysprep sealed the PC.
+- [Windows Setup Automation Overview](https://learn.microsoft.com/en-us/windows-hardware/manufacture/desktop/windows-setup-automation-overview) - Microsoft Learn: implicit answer file search order and the cached answer file in `%WINDIR%\Panther`.
 - [Sysprep fails after you remove or update Microsoft Store apps](https://learn.microsoft.com/en-us/troubleshoot/windows-client/deployment/sysprep-fails-remove-or-update-store-apps) - Microsoft Learn: `0x80073cf2` and the Store app parity check.
 - [Troubleshoot devices by using the dsregcmd command](https://learn.microsoft.com/en-us/entra/identity/devices/troubleshoot-device-dsregcmd) - Microsoft Learn: Entra ID join check.
 - [manage-bde off](https://learn.microsoft.com/en-us/windows-server/administration/windows-commands/manage-bde-off) - Microsoft Learn: turning BitLocker off before Sysprep (`0x80310039`).
