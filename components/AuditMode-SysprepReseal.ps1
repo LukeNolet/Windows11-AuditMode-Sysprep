@@ -1,6 +1,6 @@
 # ============================================================================
 # Component : AuditMode-SysprepReseal
-# Version   : 3.4.0
+# Version   : 3.5.0
 # Requires  : Windows PowerShell 5.1 or PowerShell 7.x, Set-StrictMode 2.0 safe
 # Depends on: every other component embedded in Run-Sysprep.cmd
 # Purpose   : Entry point of the Sysprep reseal tool. Six read-only checks, then

@@ -1,6 +1,6 @@
 # ============================================================================
 # Component : Check-OsAndAuditState
-# Version   : 3.4.0
+# Version   : 3.5.0
 # Requires  : Windows PowerShell 5.1 or PowerShell 7.x, Set-StrictMode 2.0 safe
 # Depends on: components/shared/Toolkit-SafeHelpers.ps1, Toolkit-Log.ps1,
 #             Toolkit-PendingReboot.ps1 (Get-PendingRebootAndServicingState)
