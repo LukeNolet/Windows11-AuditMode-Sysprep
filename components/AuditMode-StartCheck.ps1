@@ -1,6 +1,6 @@
 # ============================================================================
 # Component : AuditMode-StartCheck
-# Version   : 3.5.0
+# Version   : 3.6.0
 # Requires  : Windows PowerShell 5.1 or PowerShell 7.x, Set-StrictMode 2.0 safe
 # Depends on: every other component embedded in
 #             RUN-IMMEDIATELY-NO-INTERNET-AUDIT-MODE-START.cmd
@@ -12,7 +12,7 @@
 # ============================================================================
 Set-StrictMode -Version 2.0
 
-function Invoke-AuditModeStartCheck {
+function Invoke-AmStartCheck {
     $ScriptDir = [string]$env:SCRIPT_DIR
     if ([string]::IsNullOrWhiteSpace($ScriptDir)) { $ScriptDir = (Get-Location).Path }
     if ($ScriptDir.Length -gt 3) { $ScriptDir = $ScriptDir.TrimEnd('\') }
@@ -28,13 +28,26 @@ function Invoke-AuditModeStartCheck {
         Write-ToolkitLog '  (Autopilot and Intune safe pre-configuration guard)' 'DarkCyan'
         Write-ToolkitLog '============================================================================' 'Cyan'
 
+        # Dependency check before anything else (shared Toolkit-DependencyCheck): stops with
+        # exit code 1 and an Action line when this PC cannot run the tool.
+        $dep = Test-ToolkitDependencies -ToolName 'The Audit Mode start check' -MinimumBuild 10240 -RequireAdmin $true -AllowServerCore $false `
+            -Commands @('Get-CimInstance') `
+            -OptionalCommands @('Get-AppxPackage', 'Get-AppxProvisionedPackage', 'Get-BitLockerVolume', 'Get-NetAdapter', 'Get-Tpm') `
+            -Programs @('reg.exe')
+        Write-ToolkitDependencyReport -Result $dep
+        if (-not $dep.Ok) {
+            Write-ToolkitLog '[ERROR] The Audit Mode start check cannot run on this PC. Follow the Action lines above. Nothing was changed.' 'Red'
+            $exitCode = 1
+            return
+        }
+
         $hardBlockers = 0
         $warnings     = 0
 
         # Step 1/6: HARD SAFETY GATE BEFORE MAKING ANY REGISTRY CHANGES
         Set-ToolkitActivityStep -Step 1 -Label 'Verifying Audit Mode, OS eligibility & Entra/MDM isolation'
-        $osState = Get-OsAndAuditState
-        $enr     = Get-EntraAndMdmEnrollmentState
+        $osState = Get-AmOsAndAuditState
+        $enr     = Get-AmEntraAndMdmEnrollmentState
         Write-ToolkitLog ('[INFO] OS          : ' + $osState.Caption + ' (' + $osState.OsFamily + ' ' + $osState.DisplayVersion + ', Build ' + $osState.BuildNumber + ', Edition=' + $osState.EditionID + ', ' + $osState.Architecture + ')') 'White'
         Write-ToolkitLog ('[INFO] ImageState  : ' + $osState.ImageState + ' | AuditBoot=' + $osState.AuditBoot + ' | CleanupState=' + $osState.CleanupState + ' | GeneralizationState=' + $osState.GeneralizationState) 'White'
         Write-ToolkitLog ('[INFO] PowerShell  : ' + $PSVersionTable.PSVersion.ToString() + ' (' + $PSVersionTable.PSEdition + ')') 'DarkCyan'
@@ -50,7 +63,7 @@ function Invoke-AuditModeStartCheck {
             $hardBlockers++
             Write-ToolkitLog '[BLOCKER] Running under NT AUTHORITY\SYSTEM. Log into the interactive Audit Mode Administrator desktop.' 'Red'
         }
-        if (-not (Test-IsInAuditMode -OsState $osState)) {
+        if (-not (Test-AmIsInAuditMode -OsState $osState)) {
             $hardBlockers++
             Write-ToolkitLog ('[BLOCKER] This PC is NOT in Windows Audit Mode (ImageState=' + $osState.ImageState + ', AuditBoot=' + $osState.AuditBoot + ').') 'Red'
             Write-ToolkitLog '          Aborting before making ANY registry changes so live PCs are never modified.' 'Red'
@@ -90,7 +103,7 @@ function Invoke-AuditModeStartCheck {
         } else {
             # Step 2/6: Autopilot Edition, TPM 2.0/1.2 & UEFI 2023 Readiness
             Set-ToolkitActivityStep -Step 2 -Label 'Checking Autopilot Edition, TPM & UEFI Secure Boot readiness'
-            $ap = Get-AutopilotPreProvisionReadiness -EditionID $osState.EditionID
+            $ap = Get-AmAutopilotPreProvisionReadiness -EditionID $osState.EditionID
             if ($ap.EditionSupported) {
                 Write-ToolkitLog ('[PASS] Edition (' + $osState.EditionID + ') supports Windows Autopilot & Store AutoDownload policy.') 'Green'
             } else {
@@ -112,7 +125,7 @@ function Invoke-AuditModeStartCheck {
 
             # Step 3/6: 3-Tier Offline Network Isolation Check
             Set-ToolkitActivityStep -Step 3 -Label 'Verifying offline network isolation'
-            $netState = Test-OfflineNetworkState
+            $netState = Test-AmOfflineNetworkState
             if ($netState.IsOffline) {
                 Write-ToolkitLog ('[PASS] Network is offline (' + $netState.TierUsed + '; ideal before locking Store AutoDownload).') 'Green'
             } else {
@@ -122,17 +135,17 @@ function Invoke-AuditModeStartCheck {
 
             # Step 4/6: 3-Tier Locale-Independent BitLocker / Device Encryption Check
             Set-ToolkitActivityStep -Step 4 -Label 'Checking BitLocker / Device Encryption on fixed volumes'
-            $blState = Get-FixedVolumeBitLockerState
+            $blState = Get-AmFixedVolumeBitLockerState
             if ($blState.AllDecrypted) {
                 Write-ToolkitLog ('[PASS] All fixed volumes are decrypted (' + $blState.TierUsed + ').') 'Green'
             } else {
                 $warnings++
-                Write-ToolkitLog ('[WARN] BitLocker / Device Encryption active: ' + ($blState.EncryptedVolumes -join '; ') + '. Run manage-bde -off ' + (Get-SystemDriveRoot) + ' before Sysprep.') 'Yellow'
+                Write-ToolkitLog ('[WARN] BitLocker / Device Encryption active: ' + ($blState.EncryptedVolumes -join '; ') + '. Run manage-bde -off ' + (Get-AmSystemDriveRoot) + ' before Sysprep.') 'Yellow'
             }
 
             # Step 5/6: Temporary Microsoft Store AutoDownload=2 Policy Lock
             Set-ToolkitActivityStep -Step 5 -Label 'Locking Microsoft Store AutoDownload policy (temporary)'
-            if (Set-StoreAutoDownloadLock) {
+            if (Set-AmStoreAutoDownloadLock) {
                 Write-ToolkitLog '[PASS] Temporary Store AutoDownload=2 lock applied (automatically deleted by Run-Sysprep.cmd before OOBE).' 'Green'
             } else {
                 $warnings++
@@ -141,7 +154,7 @@ function Invoke-AuditModeStartCheck {
 
             # Step 6/6: Build-Aware Store Appx Provisioning Parity Check
             Set-ToolkitActivityStep -Step 6 -Label 'Checking Store Appx provisioning parity'
-            $appxState = Get-AppxProvisioningState -BuildNumber $osState.BuildNumber
+            $appxState = Get-AmAppxProvisioningState -BuildNumber $osState.BuildNumber
             $mismatches = @($appxState.Mismatches)
             if (-not $appxState.QuerySucceeded) {
                 $warnings++
@@ -182,7 +195,7 @@ function Invoke-AuditModeStartCheck {
     } finally {
         $global:TOOLKIT_EXIT_CODE = $exitCode
         $activityResult = if ($exitCode -eq 0) { 'Completed' } else { 'Failed' }
-        Clear-Ps7AppxProxyTemp
+        Clear-AmPs7AppxProxyTemp
         Stop-ToolkitLog -ExitCode $exitCode
         # Leave the No-Scroll buffer and replay the session output BEFORE the close prompt,
         # so the operator can scroll back and copy text while the window waits.

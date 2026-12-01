@@ -3,7 +3,7 @@ setlocal EnableExtensions DisableDelayedExpansion
 :: ============================================================================
 :: Windows 10/11 Audit Mode Start Check - run first, offline, in Audit Mode
 :: File    : RUN-IMMEDIATELY-NO-INTERNET-AUDIT-MODE-START.cmd (standalone, no other files needed)
-:: Version : 3.5.0
+:: Version : 3.6.0
 :: Runtime : PowerShell 7.x when installed, else Windows PowerShell 5.1 (/ForcePS5)
 :: Help    : RUN-IMMEDIATELY-NO-INTERNET-AUDIT-MODE-START.cmd /?
 :: Source  : the PowerShell below is generated from components\ by
@@ -11,8 +11,8 @@ setlocal EnableExtensions DisableDelayedExpansion
 :: ============================================================================
 :: ---- TOOL CONFIG (read by the shared launcher block below) ---------------
 set "TOOL_NAME=Windows 10/11 Audit Mode Start Check"
-set "TOOL_VERSION=3.5.0"
-set "TOOL_TITLE=Windows 10/11 Audit Mode Start Check v3.5.0"
+set "TOOL_VERSION=3.6.0"
+set "TOOL_TITLE=Windows 10/11 Audit Mode Start Check v3.6.0"
 set "TOOL_ADMIN_REASON=Administrator rights are needed to read the Audit Mode state, check BitLocker"
 set "TOOL_ADMIN_REASON2=and Store app parity, and set the temporary Store AutoDownload policy."
 set "TOOL_UAC_DEFAULT=Y"
@@ -264,6 +264,256 @@ $ErrorActionPreference = 'Stop'
 $VerbosePreference = 'SilentlyContinue'
 $global:ProgressPreference = 'SilentlyContinue'
 
+# >>> COMPONENT components/shared/Toolkit-DependencyCheck.ps1
+# ============================================================================
+# Component : Toolkit-DependencyCheck
+# Version   : 1.0.0
+# Requires  : Windows PowerShell 5.0 or later or PowerShell 7.x, Set-StrictMode 2.0 safe
+# Depends on: none (runs first, before anything else can fail)
+# Purpose   : Start-of-run dependency check that tells the user what to do.
+#               Test-ToolkitDependencies - Windows build range (with the other edition
+#                   to use when outside it), Server Core, Windows PowerShell / PowerShell
+#                   version and edition, FullLanguage mode, 32-bit process on 64-bit
+#                   Windows, Administrator, required and optional commands, built-in
+#                   modules and System32 programs. Each item is Ok, Info, Warn or Block
+#                   and carries an Action line in plain words.
+#               Get-ToolkitPowerShell7Status - is PowerShell 7 installed where the
+#                   launcher looks for it, is that version still supported, and can it
+#                   be installed safely on this PC (and how).
+#               Write-ToolkitDependencyReport - prints the result: blockers, warnings
+#                   and advice (every Ok line too with -ShowAll).
+#             Read-only. Nothing is installed or changed.
+# Source    : Written for all six tools in Powershell-sub-components- 1.6.0.
+#             PowerShell facts from Microsoft Learn: "Install PowerShell 7 on Windows",
+#             "PowerShell Support Lifecycle", "Differences between Windows PowerShell 5.1
+#             and PowerShell 7.x" (read 2026-12-01).
+# ============================================================================
+Set-StrictMode -Version 2.0
+
+# Supported PowerShell 7 releases and their end of support (PowerShell Support
+# Lifecycle, read 2026-12-01). Update this table when Microsoft publishes a new release.
+$script:ToolkitPs7Support = @(
+    @{ Minor = '7.6'; EndOfSupport = [datetime]'2028-11-14'; Kind = 'LTS' },
+    @{ Minor = '7.5'; EndOfSupport = [datetime]'2026-11-10'; Kind = 'Stable' },
+    @{ Minor = '7.4'; EndOfSupport = [datetime]'2026-11-10'; Kind = 'LTS' }
+)
+$script:ToolkitPs7Recommended = '7.6 (LTS)'
+
+function Get-ToolkitDepOsFacts {
+    # Build, UBR, installation type and architecture from the 64-bit registry view and
+    # the environment, without any other component.
+    $f = [ordered]@{ Build = 0; InstallationType = ''; ProductName = ''; Is64BitOS = [Environment]::Is64BitOperatingSystem; Architecture = '' }
+    try {
+        $view = [Microsoft.Win32.RegistryView]::Default
+        if ([Environment]::Is64BitOperatingSystem) { $view = [Microsoft.Win32.RegistryView]::Registry64 }
+        $base = [Microsoft.Win32.RegistryKey]::OpenBaseKey([Microsoft.Win32.RegistryHive]::LocalMachine, $view)
+        $k = $base.OpenSubKey('SOFTWARE\Microsoft\Windows NT\CurrentVersion')
+        if ($null -ne $k) {
+            $b = 0
+            if ([int]::TryParse([string]$k.GetValue('CurrentBuildNumber', ''), [ref]$b)) { $f.Build = $b }
+            $f.InstallationType = [string]$k.GetValue('InstallationType', '')
+            $f.ProductName = [string]$k.GetValue('ProductName', '')
+            $k.Close()
+        }
+        $e = $base.OpenSubKey('SYSTEM\CurrentControlSet\Control\Session Manager\Environment')
+        if ($null -ne $e) { $f.Architecture = [string]$e.GetValue('PROCESSOR_ARCHITECTURE', ''); $e.Close() }
+        $base.Close()
+    } catch {}
+    if ($f.Build -eq 0) { try { $f.Build = [Environment]::OSVersion.Version.Build } catch {} }
+    if ([string]::IsNullOrEmpty($f.Architecture)) { $f.Architecture = [string]$env:PROCESSOR_ARCHITECTURE }
+    return [PSCustomObject]$f
+}
+
+function Get-ToolkitPowerShell7Status {
+    param([datetime]$Now = (Get-Date))
+    $os = Get-ToolkitDepOsFacts
+    $pf = [string]$env:ProgramW6432
+    if ([string]::IsNullOrEmpty($pf)) { $pf = [string]$env:ProgramFiles }
+    $path = ''
+    if (-not [string]::IsNullOrEmpty($pf)) { $path = Join-Path $pf 'PowerShell\7\pwsh.exe' }
+    $r = [ordered]@{
+        Installed = $false; Path = $path; Version = ''; Supported = $null; EndOfSupport = $null
+        CanInstall = $false; InstallCommand = ''; Advice = ''; Status = 'Info'
+    }
+    if (-not [string]::IsNullOrEmpty($path) -and (Test-Path -LiteralPath $path)) {
+        $r.Installed = $true
+        try { $r.Version = [string](Get-Item -LiteralPath $path).VersionInfo.ProductVersion } catch {}
+        $mm = [regex]::Match([string]$r.Version, '^(\d+\.\d+)')
+        $row = $null
+        if ($mm.Success) { $row = @($script:ToolkitPs7Support | Where-Object { $_.Minor -eq $mm.Groups[1].Value }) | Select-Object -First 1 }
+        if ($null -ne $row) {
+            $r.EndOfSupport = $row.EndOfSupport
+            $r.Supported = ($Now -le $row.EndOfSupport)
+        } elseif ($mm.Success) {
+            $r.Supported = ([version]($mm.Groups[1].Value + '.0') -gt [version]'7.6.0')
+        }
+    }
+    $arch = ([string]$os.Architecture).ToUpperInvariant()
+    $isServer = ([string]$os.InstallationType -like 'Server*')
+    $isCore = ([string]$os.InstallationType -eq 'Server Core')
+    if (-not $os.Is64BitOS -or $arch -eq 'X86') {
+        $r.CanInstall = $false
+        $r.Advice = 'This is 32-bit Windows. Microsoft publishes PowerShell 7 only for x64 and Arm64, so keep using Windows PowerShell 5.1 (the tool supports it).'
+    } else {
+        $r.CanInstall = $true
+        # The launcher looks in the 64-bit Program Files\PowerShell\7 folder, where the MSI installs. Since
+        # 7.6.0 winget installs the MSIX package by default, which goes elsewhere, so the
+        # MSI installer type is asked for explicitly.
+        if ($isServer -and [int]$os.Build -lt 26100) {
+            $r.InstallCommand = 'Download the PowerShell 7.6 MSI (x64 or Arm64) from https://github.com/PowerShell/PowerShell/releases and run it as Administrator (winget is not available on Windows Server 2022 or earlier).'
+        } elseif ($isCore) {
+            $r.InstallCommand = 'Use the PowerShell 7.6 MSI or ZIP package from https://github.com/PowerShell/PowerShell/releases (winget is only included with Desktop Experience).'
+        } else {
+            $r.InstallCommand = 'winget install --id Microsoft.PowerShell --source winget --installer-type wix'
+        }
+        if ($r.Installed -and $r.Supported -eq $false) {
+            $r.Status = 'Warn'
+            $r.Advice = 'PowerShell ' + $r.Version + ' is out of support. Update it to ' + $script:ToolkitPs7Recommended + ', or run the tool with /ForcePS5. Update: ' + $(if ($r.InstallCommand -like 'winget*') { 'winget upgrade --id Microsoft.PowerShell' } else { $r.InstallCommand })
+        } elseif ($r.Installed) {
+            $r.Advice = 'PowerShell ' + $r.Version + ' is installed and supported.'
+        } else {
+            $r.Advice = 'PowerShell 7 is not installed. It is optional: this tool runs on Windows PowerShell 5.1. It is safe to add because it installs side by side and does not replace Windows PowerShell 5.1. To install: ' + $r.InstallCommand
+        }
+    }
+    return [PSCustomObject]$r
+}
+
+function Test-ToolkitDependencies {
+    param(
+        [string]$ToolName = 'This tool',
+        [int]$MinimumBuild = 10240,
+        [int]$MaximumBuild = 0,
+        [string]$OutsideBuildAction = '',
+        [version]$MinimumPSVersion = '5.1',
+        [bool]$AllowServerCore = $true,
+        [bool]$RequireAdmin = $false,
+        [bool]$Require64BitProcess = $false,
+        [string[]]$Commands = @(),
+        [string[]]$OptionalCommands = @(),
+        [string[]]$Modules = @(),
+        [string[]]$Programs = @(),
+        [bool]$IncludePowerShell7Advice = $true
+    )
+    $items = New-Object System.Collections.Generic.List[object]
+    $add = {
+        param($Name, $Status, $Detail, $Action)
+        $items.Add([PSCustomObject]@{ Name = $Name; Status = $Status; Detail = $Detail; Action = $Action })
+    }
+    $os = Get-ToolkitDepOsFacts
+
+    # Windows build range: the other edition of the tool covers the rest.
+    $b = [int]$os.Build
+    $outside = ($b -gt 0 -and ($b -lt $MinimumBuild -or ($MaximumBuild -gt 0 -and $b -gt $MaximumBuild)))
+    $range = 'build ' + $MinimumBuild + $(if ($MaximumBuild -gt 0) { ' to ' + $MaximumBuild } else { ' or later' })
+    if ($outside) {
+        $act = $OutsideBuildAction
+        if ([string]::IsNullOrEmpty($act)) { $act = 'Use a Windows version this tool supports (' + $range + ').' }
+        & $add 'Windows build' 'Block' ('Build ' + $b + ' is outside ' + $range + '.') $act
+    } else {
+        & $add 'Windows build' 'Ok' ('Build ' + $b + ' (' + $range + ')') ''
+    }
+
+    if ([string]$os.InstallationType -eq 'Server Core') {
+        if ($AllowServerCore) { & $add 'Server Core' 'Info' 'Server Core: no desktop programs (Event Viewer, Notepad) to open reports.' 'Copy the report folder to a PC with a desktop to read it.' }
+        else { & $add 'Server Core' 'Block' 'This tool needs Windows with a desktop.' 'Run it on Windows Server with Desktop Experience or on Windows 10/11.' }
+    }
+
+    # PowerShell version and edition.
+    $psv = $PSVersionTable.PSVersion
+    $ed = 'Desktop'
+    try { $ed = [string]$PSVersionTable.PSEdition } catch {}
+    $psName = $(if ($ed -eq 'Core') { 'PowerShell ' } else { 'Windows PowerShell ' }) + $psv.ToString()
+    if ($psv -lt $MinimumPSVersion) {
+        & $add 'PowerShell version' 'Block' ($psName + ' is older than ' + $MinimumPSVersion + '.') 'Windows PowerShell 5.1 is part of Windows 10 version 1607 (Anniversary Update) and Windows Server 2016 and later. Update Windows to get it.'
+    } else {
+        & $add 'PowerShell version' 'Ok' $psName ''
+    }
+
+    # FullLanguage mode (the launcher checks this too; a direct .ps1 run does not).
+    $lm = 'FullLanguage'
+    try { $lm = [string]$ExecutionContext.SessionState.LanguageMode } catch {}
+    if ($lm -ne 'FullLanguage') {
+        & $add 'Language mode' 'Block' ('PowerShell runs in ' + $lm + ' mode (AppLocker or App Control for Business policy).') 'Ask the administrator of this PC to allow the tool, or run it where FullLanguage mode is allowed.'
+    }
+
+    # 32-bit PowerShell on 64-bit Windows sees a redirected registry and System32.
+    if ([Environment]::Is64BitOperatingSystem -and -not [Environment]::Is64BitProcess) {
+        $st = $(if ($Require64BitProcess) { 'Block' } else { 'Warn' })
+        & $add '64-bit PowerShell' $st 'This is 32-bit PowerShell on 64-bit Windows; some modules (BitLocker, Storage, Appx) and System32 programs are not visible.' 'Start the tool from its .cmd file, which opens 64-bit PowerShell, or run %SystemRoot%\System32\WindowsPowerShell\v1.0\powershell.exe.'
+    }
+
+    if ($RequireAdmin) {
+        $isAdmin = $false
+        try { $isAdmin = ([Security.Principal.WindowsPrincipal][Security.Principal.WindowsIdentity]::GetCurrent()).IsInRole([Security.Principal.WindowsBuiltInRole]::Administrator) } catch {}
+        if (-not $isAdmin) { & $add 'Administrator' 'Block' 'The session is not elevated.' 'Right-click the .cmd file and choose Run as administrator.' }
+    }
+
+    foreach ($c in @($Commands)) {
+        if ([string]::IsNullOrEmpty($c)) { continue }
+        if ($null -eq (Get-Command -Name $c -ErrorAction SilentlyContinue)) {
+            & $add ('Command ' + $c) 'Block' ($c + ' is not available in ' + $psName + '.') $(if ($ed -eq 'Core') { 'Run the tool with /ForcePS5 to use Windows PowerShell 5.1.' } else { 'This Windows installation is missing a built-in part; run the System Repair Toolkit or DISM /RestoreHealth.' })
+        }
+    }
+    foreach ($c in @($OptionalCommands)) {
+        if ([string]::IsNullOrEmpty($c)) { continue }
+        if ($null -eq (Get-Command -Name $c -ErrorAction SilentlyContinue)) {
+            & $add ('Command ' + $c) 'Warn' ($c + ' is not available; the checks that use it are skipped.') 'Nothing to do unless you need those checks; the Windows feature that provides it may not be installed on this edition.'
+        }
+    }
+    foreach ($m in @($Modules)) {
+        if ([string]::IsNullOrEmpty($m)) { continue }
+        if ($null -eq (Get-Module -ListAvailable -Name $m -ErrorAction SilentlyContinue)) {
+            & $add ('Module ' + $m) 'Warn' ('The built-in ' + $m + ' module is not available.') 'The checks that need it are skipped. It ships with Windows features that may not be installed on this edition.'
+        }
+    }
+    $sysDir = [string][Environment]::SystemDirectory
+    foreach ($p in @($Programs)) {
+        if ([string]::IsNullOrEmpty($p) -or [string]::IsNullOrEmpty($sysDir)) { continue }
+        $full = Join-Path $sysDir $p
+        if (-not (Test-Path -LiteralPath $full)) {
+            & $add ('Program ' + $p) 'Block' ($p + ' was not found in ' + [Environment]::SystemDirectory + '.') 'This Windows installation is missing a built-in program; run the System Repair Toolkit or DISM /RestoreHealth.'
+        }
+    }
+
+    $ps7 = $null
+    if ($IncludePowerShell7Advice) {
+        $ps7 = Get-ToolkitPowerShell7Status
+        if ($ps7.Status -eq 'Warn') { & $add 'PowerShell 7' 'Warn' $ps7.Advice '' }
+        else { & $add 'PowerShell 7' 'Info' $ps7.Advice '' }
+    }
+
+    $blocked = @($items | Where-Object { $_.Status -eq 'Block' }).Count
+    $warned = @($items | Where-Object { $_.Status -eq 'Warn' }).Count
+    return [PSCustomObject]@{
+        ToolName = $ToolName; Ok = ($blocked -eq 0); Blocked = $blocked; Warnings = $warned
+        Items = $items.ToArray(); Os = $os; PowerShell7 = $ps7
+    }
+}
+
+function Write-ToolkitDependencyReport {
+    param(
+        [Parameter(Mandatory = $true)]$Result,
+        [switch]$ShowAll
+    )
+    $title = '[DEPENDENCIES] ' + $Result.ToolName + ': '
+    if ($Result.Blocked -gt 0) { Write-Host ($title + $Result.Blocked + ' blocker(s), ' + $Result.Warnings + ' warning(s)') -ForegroundColor Red }
+    elseif ($Result.Warnings -gt 0) { Write-Host ($title + 'ready, ' + $Result.Warnings + ' warning(s)') -ForegroundColor Yellow }
+    else { Write-Host ($title + 'ready') -ForegroundColor Green }
+    foreach ($i in @($Result.Items)) {
+        # Ok lines only with -ShowAll; Info lines (PowerShell 7 advice, Server Core) always.
+        if (-not $ShowAll -and $i.Status -eq 'Ok') { continue }
+        $color = 'Gray'
+        $tag = '[OK]   '
+        switch ($i.Status) {
+            'Block' { $color = 'Red'; $tag = '[BLOCK]' }
+            'Warn'  { $color = 'Yellow'; $tag = '[WARN] ' }
+            'Info'  { $color = 'Cyan'; $tag = '[INFO] ' }
+        }
+        Write-Host ('  ' + $tag + ' ' + $i.Name + ': ' + $i.Detail) -ForegroundColor $color
+        if (-not [string]::IsNullOrEmpty([string]$i.Action)) { Write-Host ('          Action: ' + $i.Action) -ForegroundColor $color }
+    }
+}
+# <<< COMPONENT components/shared/Toolkit-DependencyCheck.ps1
 # >>> COMPONENT components/shared/Toolkit-SafeHelpers.ps1
 # ============================================================================
 # Component : Toolkit-SafeHelpers
@@ -2135,14 +2385,14 @@ function Get-ToolkitPendingReboot {
 # >>> COMPONENT components/Common-Helpers.ps1
 # ============================================================================
 # Component : Common-Helpers
-# Version   : 3.5.0
+# Version   : 3.6.0
 # Requires  : Windows PowerShell 5.1 or PowerShell 7.x, Set-StrictMode 2.0 safe
 # Depends on: components/shared/Toolkit-SafeHelpers.ps1, Toolkit-Log.ps1
 # Purpose   : Shared StrictMode 2.0 utilities for Windows 10 & 11 Audit Mode / Sysprep
 # ============================================================================
 Set-StrictMode -Version 2.0
 
-function Get-ParentDir {
+function Get-AmParentDir {
     param(
         [Parameter(Mandatory = $true)]
         [string]$Path
@@ -2158,13 +2408,13 @@ function Get-ParentDir {
     }
 }
 
-function Get-SystemDriveRoot {
+function Get-AmSystemDriveRoot {
     $sd = $env:SystemDrive
     if ([string]::IsNullOrWhiteSpace($sd)) { $sd = 'C:' }
     return $sd.TrimEnd('\')
 }
 
-function Test-IsLocalSystemContext {
+function Test-AmIsLocalSystemContext {
     try {
         $id = [System.Security.Principal.WindowsIdentity]::GetCurrent()
         if ($null -ne $id -and $null -ne $id.User) {
@@ -2174,7 +2424,7 @@ function Test-IsLocalSystemContext {
     return ($env:USERNAME -eq 'SYSTEM')
 }
 
-function Compare-VersionStrings {
+function Compare-AmVersionStrings {
     param(
         [Parameter(Mandatory = $true)]
         [string]$VersionA,
@@ -2193,7 +2443,7 @@ function Compare-VersionStrings {
     return 0
 }
 
-function Clear-Ps7AppxProxyTemp {
+function Clear-AmPs7AppxProxyTemp {
     # PowerShell 7 WinPSCompatSession creates %TEMP%\remoteIpMoProxy_* folders when loading Appx
     if ($PSVersionTable.PSVersion.Major -lt 7) { return }
     try {
@@ -2216,15 +2466,15 @@ function Clear-Ps7AppxProxyTemp {
 # >>> COMPONENT components/Check-OsAndAuditState.ps1
 # ============================================================================
 # Component : Check-OsAndAuditState
-# Version   : 3.5.0
+# Version   : 3.6.0
 # Requires  : Windows PowerShell 5.1 or PowerShell 7.x, Set-StrictMode 2.0 safe
 # Depends on: components/shared/Toolkit-SafeHelpers.ps1, Toolkit-Log.ps1,
-#             Toolkit-PendingReboot.ps1 (Get-PendingRebootAndServicingState)
+#             Toolkit-PendingReboot.ps1 (Get-AmPendingRebootAndServicingState)
 # Purpose   : Windows 10/11 OS, Audit Mode, AD/Entra/Intune MDM & Servicing checks
 # ============================================================================
 Set-StrictMode -Version 2.0
 
-function Get-OsAndAuditState {
+function Get-AmOsAndAuditState {
     $cvPath = 'HKLM:\SOFTWARE\Microsoft\Windows NT\CurrentVersion'
     $caption = ''
     $buildStr = ''
@@ -2283,7 +2533,7 @@ function Get-OsAndAuditState {
     [void][int]::TryParse([string]$cleanRaw, [ref]$cleanState)
 
     $isUpgradedOs = (Test-Path -LiteralPath 'HKLM:\SYSTEM\Setup\Upgrade')
-    $isLocalSys   = Test-IsLocalSystemContext
+    $isLocalSys   = Test-AmIsLocalSystemContext
 
     return [PSCustomObject]@{
         Caption             = $caption.Trim()
@@ -2302,7 +2552,7 @@ function Get-OsAndAuditState {
     }
 }
 
-function Test-IsInAuditMode {
+function Test-AmIsInAuditMode {
     param(
         [Parameter(Mandatory = $true)]
         $OsState
@@ -2314,7 +2564,7 @@ function Test-IsInAuditMode {
     return $false
 }
 
-function Get-EntraAndMdmEnrollmentState {
+function Get-AmEntraAndMdmEnrollmentState {
     $azureAdJoined   = $false
     $domainJoined    = $false
     $workplaceJoined = $false
@@ -2375,7 +2625,7 @@ function Get-EntraAndMdmEnrollmentState {
     }
 }
 
-function Get-PendingRebootAndServicingState {
+function Get-AmPendingRebootAndServicingState {
     # Pending restart and servicing locks come from the shared Get-ToolkitPendingReboot
     # (components/shared/Toolkit-PendingReboot.ps1): CBS RebootPending / RebootInProgress /
     # PackagesPending, Windows Update RebootRequired, WinSxS\pending.xml and a pending
@@ -2390,7 +2640,7 @@ function Get-PendingRebootAndServicingState {
     $activeLocks = @($pr.ActiveServicing)
 
     # Dynamic SystemDrive free space check (Tier 1 PSDrive -> Tier 2 .NET DriveInfo)
-    $sysDrive = Get-SystemDriveRoot
+    $sysDrive = Get-AmSystemDriveRoot
     $driveLetter = $sysDrive.TrimEnd(':')
     $freeGb = -1.0
     try {
@@ -2420,7 +2670,7 @@ function Get-PendingRebootAndServicingState {
     }
 }
 
-function Get-SysprepAnswerFileState {
+function Get-AmSysprepAnswerFileState {
     # Read-only. Windows Setup looks for an answer file in a fixed order (Microsoft Learn,
     # "Windows Setup Automation Overview", implicit answer file search order): the
     # HKLM\SYSTEM\Setup UnattendFile value, %WINDIR%\Panther\Unattend, %WINDIR%\Panther
@@ -2435,7 +2685,7 @@ function Get-SysprepAnswerFileState {
         [string]$SystemDrive = ''
     )
     if ([string]::IsNullOrWhiteSpace($WinDir)) { $WinDir = 'C:\Windows' }
-    if ([string]::IsNullOrWhiteSpace($SystemDrive)) { $SystemDrive = Get-SystemDriveRoot }
+    if ([string]::IsNullOrWhiteSpace($SystemDrive)) { $SystemDrive = Get-AmSystemDriveRoot }
     $candidates = @()
     $regFile = [string](Get-ToolkitRegValue -Path 'HKLM:\SYSTEM\Setup' -Name 'UnattendFile' -DefaultValue '')
     if (-not [string]::IsNullOrWhiteSpace($regFile)) { $candidates += [Environment]::ExpandEnvironmentVariables($regFile) }
@@ -2477,14 +2727,14 @@ function Get-SysprepAnswerFileState {
 # >>> COMPONENT components/Check-AutopilotReadiness.ps1
 # ============================================================================
 # Component : Check-AutopilotReadiness
-# Version   : 3.5.0
+# Version   : 3.6.0
 # Requires  : Windows PowerShell 5.1 or PowerShell 7.x, Set-StrictMode 2.0 safe
 # Depends on: components/shared/Toolkit-SafeHelpers.ps1, Toolkit-Log.ps1
 # Purpose   : Edition, TPM 2.0/1.2, UEFI 2023, Policy Tattoos, WinRE, Users & AV
 # ============================================================================
 Set-StrictMode -Version 2.0
 
-function Get-AutopilotPreProvisionReadiness {
+function Get-AmAutopilotPreProvisionReadiness {
     param(
         [Parameter(Mandatory = $true)]
         [string]$EditionID
@@ -2610,7 +2860,7 @@ function Get-AutopilotPreProvisionReadiness {
         } catch {}
     }
 
-    $sysDrive = Get-SystemDriveRoot
+    $sysDrive = Get-AmSystemDriveRoot
     $usersDir = Join-Path ($sysDrive + '\') 'Users'
     $strayProfiles = @()
     $knownFolders = @('Administrator', 'Default', 'Default User', 'Public', 'All Users', 'defaultuser0')
@@ -2703,14 +2953,14 @@ function Get-AutopilotPreProvisionReadiness {
 # >>> COMPONENT components/Check-OfflineNetwork.ps1
 # ============================================================================
 # Component : Check-OfflineNetwork
-# Version   : 3.5.0
+# Version   : 3.6.0
 # Requires  : Windows PowerShell 5.1 or PowerShell 7.x, Set-StrictMode 2.0 safe
 # Depends on: components/shared/Toolkit-SafeHelpers.ps1, Toolkit-Log.ps1
 # Purpose   : 3-tier correlated offline network verification
 # ============================================================================
 Set-StrictMode -Version 2.0
 
-function Test-OfflineNetworkState {
+function Test-AmOfflineNetworkState {
     $activeAdapters = @()
     $routedAdapters = @()
     $tierUsed       = 'None'
@@ -2817,14 +3067,14 @@ function Test-OfflineNetworkState {
 # >>> COMPONENT components/Check-BitLocker.ps1
 # ============================================================================
 # Component : Check-BitLocker
-# Version   : 3.5.0
+# Version   : 3.6.0
 # Requires  : Windows PowerShell 5.1 or PowerShell 7.x, Set-StrictMode 2.0 safe
 # Depends on: components/shared/Toolkit-SafeHelpers.ps1, Toolkit-Log.ps1
 # Purpose   : 3-tier locale-independent fixed-volume BitLocker check (0x80310039)
 # ============================================================================
 Set-StrictMode -Version 2.0
 
-function Get-FixedVolumeBitLockerState {
+function Get-AmFixedVolumeBitLockerState {
     $encryptedVolumes = @()
     $tierUsed         = 'None'
     $allDecrypted     = $false
@@ -2914,7 +3164,7 @@ function Get-FixedVolumeBitLockerState {
                     if (-not [string]::IsNullOrWhiteSpace($dl)) { $fixedDrives += $dl }
                 }
             } catch {}
-            if ($fixedDrives.Count -eq 0) { $fixedDrives = @(Get-SystemDriveRoot) }
+            if ($fixedDrives.Count -eq 0) { $fixedDrives = @(Get-AmSystemDriveRoot) }
 
             $tierUsed = 'Tier3-manage-bde'
             $cmdFailed = $false
@@ -2957,8 +3207,8 @@ function Get-FixedVolumeBitLockerState {
     }
 }
 
-function Test-AllFixedVolumesDecrypted {
-    $res = Get-FixedVolumeBitLockerState
+function Test-AmAllFixedVolumesDecrypted {
+    $res = Get-AmFixedVolumeBitLockerState
     return [bool]$res.AllDecrypted
 }
 # <<< COMPONENT components/Check-BitLocker.ps1
@@ -2966,14 +3216,14 @@ function Test-AllFixedVolumesDecrypted {
 # >>> COMPONENT components/Check-AppxParity.ps1
 # ============================================================================
 # Component : Check-AppxParity
-# Version   : 3.5.0
+# Version   : 3.6.0
 # Requires  : Windows PowerShell 5.1 or PowerShell 7.x, Set-StrictMode 2.0 safe
 # Depends on: components/shared/Toolkit-SafeHelpers.ps1, Toolkit-Log.ps1
 # Purpose   : Build-aware Store AppX provisioning parity check (0x80073cf2 / KB2769827)
 # ============================================================================
 Set-StrictMode -Version 2.0
 
-function Test-AppxUserEntryInstalled {
+function Test-AmAppxUserEntryInstalled {
     # True for Installed and Installed(pending removal), which both still trigger
     # 0x80073cf2. Staged, Paused and other states return $false. A live entry has an
     # InstallState enum, whose name is the same in every display language. The text
@@ -2988,14 +3238,14 @@ function Test-AppxUserEntryInstalled {
     return ($eStr -match '(\]:\s*|\[|^\s*)Installed\b')
 }
 
-function ConvertTo-AppxInventoryItem {
+function ConvertTo-AmAppxInventoryItem {
     # One package from Get-AppxPackage -AllUsers, reduced to the fields the parity check
     # needs. Installed is decided here, while the package is still a live object.
     param($Package)
     $pui = @(Get-ToolkitSafeProperty -InputObject $Package -PropertyName 'PackageUserInformation' -DefaultValue @())
     $installed = $false
     foreach ($entry in $pui) {
-        if (Test-AppxUserEntryInstalled -Entry $entry) { $installed = $true; break }
+        if (Test-AmAppxUserEntryInstalled -Entry $entry) { $installed = $true; break }
     }
     return [PSCustomObject]@{
         Name              = [string](Get-ToolkitSafeProperty -InputObject $Package -PropertyName 'Name' -DefaultValue '')
@@ -3009,7 +3259,7 @@ function ConvertTo-AppxInventoryItem {
     }
 }
 
-function Invoke-AppxInventoryInWindowsPowerShell {
+function Invoke-AmAppxInventoryInWindowsPowerShell {
     # PowerShell 7 only. Loading Appx through the Windows PowerShell compatibility session
     # turns each PackageUserInformation entry into display text ("SID [user]: Installed"),
     # which follows the display language. Here a separate Windows PowerShell 5.1 reads
@@ -3055,7 +3305,7 @@ function Invoke-AppxInventoryInWindowsPowerShell {
     return ,@($items | ForEach-Object { $_ } | Where-Object { $null -ne $_ })
 }
 
-function Get-AppxProvisioningState {
+function Get-AmAppxProvisioningState {
     param(
         [Parameter(Mandatory = $false)]
         [int]$BuildNumber = 0
@@ -3094,7 +3344,7 @@ function Get-AppxProvisioningState {
                 $key = $dn.ToLowerInvariant()
                 if (-not $provMap.ContainsKey($key)) {
                     $provMap[$key] = $ver
-                } elseif ((Compare-VersionStrings -VersionA $ver -VersionB $provMap[$key]) -gt 0) {
+                } elseif ((Compare-AmVersionStrings -VersionA $ver -VersionB $provMap[$key]) -gt 0) {
                     $provMap[$key] = $ver
                 }
             }
@@ -3113,9 +3363,9 @@ function Get-AppxProvisioningState {
                 # install state is never parsed from translated display text. Windows
                 # PowerShell 5.1 (or PowerShell 7 when that child fails) reads them here.
                 $userPkgs = $null
-                if ($PSVersionTable.PSVersion.Major -ge 7) { $userPkgs = Invoke-AppxInventoryInWindowsPowerShell }
+                if ($PSVersionTable.PSVersion.Major -ge 7) { $userPkgs = Invoke-AmAppxInventoryInWindowsPowerShell }
                 if ($null -eq $userPkgs) {
-                    $userPkgs = @(@(Get-AppxPackage -AllUsers -ErrorAction Stop) | ForEach-Object { ConvertTo-AppxInventoryItem -Package $_ })
+                    $userPkgs = @(@(Get-AppxPackage -AllUsers -ErrorAction Stop) | ForEach-Object { ConvertTo-AmAppxInventoryItem -Package $_ })
                 }
                 $userQueryOk = $true
                 foreach ($up in @($userPkgs)) {
@@ -3139,7 +3389,7 @@ function Get-AppxProvisioningState {
                     $key = $name.ToLowerInvariant()
                     if (-not $provMap.ContainsKey($key)) {
                         $mismatches += ($full + ' [Not Provisioned] -> ' + $remCmd)
-                    } elseif ((Compare-VersionStrings -VersionA $ver -VersionB $provMap[$key]) -gt 0) {
+                    } elseif ((Compare-AmVersionStrings -VersionA $ver -VersionB $provMap[$key]) -gt 0) {
                         $mismatches += ($full + ' [User ' + $ver + ' > Provisioned ' + $provMap[$key] + '] -> ' + $remCmd)
                     }
                 }
@@ -3158,12 +3408,12 @@ function Get-AppxProvisioningState {
     }
 }
 
-function Get-AppxProvisioningMismatches {
+function Get-AmAppxProvisioningMismatches {
     param(
         [Parameter(Mandatory = $false)]
         [int]$BuildNumber = 0
     )
-    $st = Get-AppxProvisioningState -BuildNumber $BuildNumber
+    $st = Get-AmAppxProvisioningState -BuildNumber $BuildNumber
     return @($st.Mismatches)
 }
 # <<< COMPONENT components/Check-AppxParity.ps1
@@ -3171,7 +3421,7 @@ function Get-AppxProvisioningMismatches {
 # >>> COMPONENT components/Lock-StorePolicy.ps1
 # ============================================================================
 # Component : Lock-StorePolicy
-# Version   : 3.5.0
+# Version   : 3.6.0
 # Requires  : Windows PowerShell 5.1 or PowerShell 7.x, Set-StrictMode 2.0 safe
 # Depends on: components/shared/Toolkit-SafeHelpers.ps1, Toolkit-Log.ps1
 # Purpose   : Temporary Store AutoDownload=2 lock & zero-tattoo cleanup for Intune.
@@ -3187,7 +3437,7 @@ $script:StorePolicyKey  = 'HKLM:\SOFTWARE\Policies\Microsoft\WindowsStore'
 $script:StoreMarkerKey  = 'HKLM:\SOFTWARE\AuditModeSysprepToolkit'
 $script:StoreMarkerName = 'PreviousStoreAutoDownload'
 
-function Get-StoreLockMarker {
+function Get-AmStoreLockMarker {
     # Returns $null when no marker exists, -1 when AutoDownload had no value before the
     # lock, otherwise the AutoDownload value that was set before this toolkit locked it.
     $raw = Get-ToolkitRegValue -Path $script:StoreMarkerKey -Name $script:StoreMarkerName -DefaultValue $null
@@ -3197,7 +3447,7 @@ function Get-StoreLockMarker {
     return $null
 }
 
-function Remove-StoreLockMarker {
+function Remove-AmStoreLockMarker {
     try {
         if (Test-Path -LiteralPath $script:StoreMarkerKey) {
             Remove-Item -LiteralPath $script:StoreMarkerKey -Recurse -Force -ErrorAction Stop
@@ -3205,12 +3455,12 @@ function Remove-StoreLockMarker {
     } catch {}
 }
 
-function Set-StoreAutoDownloadLock {
+function Set-AmStoreAutoDownloadLock {
     try {
         # Record, once, what was there before this toolkit locked the Store: the earlier
         # AutoDownload value, or -1 for "no value". A second run of the Start script finds
         # the marker and leaves it alone, so it never records its own lock as "earlier".
-        if ($null -eq (Get-StoreLockMarker)) {
+        if ($null -eq (Get-AmStoreLockMarker)) {
             $existing = Get-ToolkitRegValue -Path $script:StorePolicyKey -Name 'AutoDownload' -DefaultValue $null
             $prev = -1
             if ($null -ne $existing) {
@@ -3236,7 +3486,7 @@ function Set-StoreAutoDownloadLock {
     }
 }
 
-function Write-StoreLockReminder {
+function Write-AmStoreLockReminder {
     # Warn when the temporary lock is still set and this run will not remove it
     # (blocked, cancelled or /NonInteractive). Otherwise the deployed PC would keep
     # Microsoft Store automatic app updates disabled.
@@ -3245,7 +3495,7 @@ function Write-StoreLockReminder {
     Write-ToolkitLog ('[REMINDER] Store AutoDownload=' + $current + ' is still set under HKLM\SOFTWARE\Policies\Microsoft\WindowsStore.') 'Yellow'
     Write-ToolkitLog '           Run-Sysprep.cmd removes it automatically when it launches sysprep.exe. If you seal any other way,' 'Yellow'
     Write-ToolkitLog '           delete that value first or the deployed PC keeps Store automatic app updates turned off.' 'Yellow'
-    $prev = Get-StoreLockMarker
+    $prev = Get-AmStoreLockMarker
     if ($null -ne $prev -and $prev -ge 0) {
         Write-ToolkitLog ('           (It was ' + $prev + ' before the Start script: set it back to ' + $prev + ' instead of deleting it, then delete HKLM\SOFTWARE\AuditModeSysprepToolkit.)') 'Yellow'
     } elseif ($null -ne $prev) {
@@ -3253,11 +3503,11 @@ function Write-StoreLockReminder {
     }
 }
 
-function Remove-StoreAutoDownloadLock {
+function Remove-AmStoreAutoDownloadLock {
     # Removes the temporary lock. When the Start script recorded an earlier value, that
     # value is written back instead. Returns $true when the result is verified.
     try {
-        $prev = Get-StoreLockMarker
+        $prev = Get-AmStoreLockMarker
         if ($null -ne $prev -and $prev -ge 0) {
             if (-not (Test-Path -LiteralPath $script:StorePolicyKey)) {
                 New-Item -Path $script:StorePolicyKey -Force -ErrorAction Stop | Out-Null
@@ -3266,7 +3516,7 @@ function Remove-StoreAutoDownloadLock {
             $check = Get-ToolkitRegValue -Path $script:StorePolicyKey -Name 'AutoDownload' -DefaultValue $null
             $ok = ($null -ne $check -and [int]$check -eq $prev)
             if ($ok) {
-                Remove-StoreLockMarker
+                Remove-AmStoreLockMarker
                 Write-ToolkitLog ('[INFO] Store AutoDownload restored to its earlier value ' + $prev + ' (it was set before the Start script).') 'DarkCyan'
             }
             return $ok
@@ -3288,7 +3538,7 @@ function Remove-StoreAutoDownloadLock {
                 }
             }
         }
-        Remove-StoreLockMarker
+        Remove-AmStoreLockMarker
 
         $after = Get-ToolkitRegValue -Path $script:StorePolicyKey -Name 'AutoDownload' -DefaultValue $null
         return ($null -eq $after)
@@ -3301,7 +3551,7 @@ function Remove-StoreAutoDownloadLock {
 # >>> COMPONENT components/AuditMode-StartCheck.ps1
 # ============================================================================
 # Component : AuditMode-StartCheck
-# Version   : 3.5.0
+# Version   : 3.6.0
 # Requires  : Windows PowerShell 5.1 or PowerShell 7.x, Set-StrictMode 2.0 safe
 # Depends on: every other component embedded in
 #             RUN-IMMEDIATELY-NO-INTERNET-AUDIT-MODE-START.cmd
@@ -3313,7 +3563,7 @@ function Remove-StoreAutoDownloadLock {
 # ============================================================================
 Set-StrictMode -Version 2.0
 
-function Invoke-AuditModeStartCheck {
+function Invoke-AmStartCheck {
     $ScriptDir = [string]$env:SCRIPT_DIR
     if ([string]::IsNullOrWhiteSpace($ScriptDir)) { $ScriptDir = (Get-Location).Path }
     if ($ScriptDir.Length -gt 3) { $ScriptDir = $ScriptDir.TrimEnd('\') }
@@ -3329,13 +3579,26 @@ function Invoke-AuditModeStartCheck {
         Write-ToolkitLog '  (Autopilot and Intune safe pre-configuration guard)' 'DarkCyan'
         Write-ToolkitLog '============================================================================' 'Cyan'
 
+        # Dependency check before anything else (shared Toolkit-DependencyCheck): stops with
+        # exit code 1 and an Action line when this PC cannot run the tool.
+        $dep = Test-ToolkitDependencies -ToolName 'The Audit Mode start check' -MinimumBuild 10240 -RequireAdmin $true -AllowServerCore $false `
+            -Commands @('Get-CimInstance') `
+            -OptionalCommands @('Get-AppxPackage', 'Get-AppxProvisionedPackage', 'Get-BitLockerVolume', 'Get-NetAdapter', 'Get-Tpm') `
+            -Programs @('reg.exe')
+        Write-ToolkitDependencyReport -Result $dep
+        if (-not $dep.Ok) {
+            Write-ToolkitLog '[ERROR] The Audit Mode start check cannot run on this PC. Follow the Action lines above. Nothing was changed.' 'Red'
+            $exitCode = 1
+            return
+        }
+
         $hardBlockers = 0
         $warnings     = 0
 
         # Step 1/6: HARD SAFETY GATE BEFORE MAKING ANY REGISTRY CHANGES
         Set-ToolkitActivityStep -Step 1 -Label 'Verifying Audit Mode, OS eligibility & Entra/MDM isolation'
-        $osState = Get-OsAndAuditState
-        $enr     = Get-EntraAndMdmEnrollmentState
+        $osState = Get-AmOsAndAuditState
+        $enr     = Get-AmEntraAndMdmEnrollmentState
         Write-ToolkitLog ('[INFO] OS          : ' + $osState.Caption + ' (' + $osState.OsFamily + ' ' + $osState.DisplayVersion + ', Build ' + $osState.BuildNumber + ', Edition=' + $osState.EditionID + ', ' + $osState.Architecture + ')') 'White'
         Write-ToolkitLog ('[INFO] ImageState  : ' + $osState.ImageState + ' | AuditBoot=' + $osState.AuditBoot + ' | CleanupState=' + $osState.CleanupState + ' | GeneralizationState=' + $osState.GeneralizationState) 'White'
         Write-ToolkitLog ('[INFO] PowerShell  : ' + $PSVersionTable.PSVersion.ToString() + ' (' + $PSVersionTable.PSEdition + ')') 'DarkCyan'
@@ -3351,7 +3614,7 @@ function Invoke-AuditModeStartCheck {
             $hardBlockers++
             Write-ToolkitLog '[BLOCKER] Running under NT AUTHORITY\SYSTEM. Log into the interactive Audit Mode Administrator desktop.' 'Red'
         }
-        if (-not (Test-IsInAuditMode -OsState $osState)) {
+        if (-not (Test-AmIsInAuditMode -OsState $osState)) {
             $hardBlockers++
             Write-ToolkitLog ('[BLOCKER] This PC is NOT in Windows Audit Mode (ImageState=' + $osState.ImageState + ', AuditBoot=' + $osState.AuditBoot + ').') 'Red'
             Write-ToolkitLog '          Aborting before making ANY registry changes so live PCs are never modified.' 'Red'
@@ -3391,7 +3654,7 @@ function Invoke-AuditModeStartCheck {
         } else {
             # Step 2/6: Autopilot Edition, TPM 2.0/1.2 & UEFI 2023 Readiness
             Set-ToolkitActivityStep -Step 2 -Label 'Checking Autopilot Edition, TPM & UEFI Secure Boot readiness'
-            $ap = Get-AutopilotPreProvisionReadiness -EditionID $osState.EditionID
+            $ap = Get-AmAutopilotPreProvisionReadiness -EditionID $osState.EditionID
             if ($ap.EditionSupported) {
                 Write-ToolkitLog ('[PASS] Edition (' + $osState.EditionID + ') supports Windows Autopilot & Store AutoDownload policy.') 'Green'
             } else {
@@ -3413,7 +3676,7 @@ function Invoke-AuditModeStartCheck {
 
             # Step 3/6: 3-Tier Offline Network Isolation Check
             Set-ToolkitActivityStep -Step 3 -Label 'Verifying offline network isolation'
-            $netState = Test-OfflineNetworkState
+            $netState = Test-AmOfflineNetworkState
             if ($netState.IsOffline) {
                 Write-ToolkitLog ('[PASS] Network is offline (' + $netState.TierUsed + '; ideal before locking Store AutoDownload).') 'Green'
             } else {
@@ -3423,17 +3686,17 @@ function Invoke-AuditModeStartCheck {
 
             # Step 4/6: 3-Tier Locale-Independent BitLocker / Device Encryption Check
             Set-ToolkitActivityStep -Step 4 -Label 'Checking BitLocker / Device Encryption on fixed volumes'
-            $blState = Get-FixedVolumeBitLockerState
+            $blState = Get-AmFixedVolumeBitLockerState
             if ($blState.AllDecrypted) {
                 Write-ToolkitLog ('[PASS] All fixed volumes are decrypted (' + $blState.TierUsed + ').') 'Green'
             } else {
                 $warnings++
-                Write-ToolkitLog ('[WARN] BitLocker / Device Encryption active: ' + ($blState.EncryptedVolumes -join '; ') + '. Run manage-bde -off ' + (Get-SystemDriveRoot) + ' before Sysprep.') 'Yellow'
+                Write-ToolkitLog ('[WARN] BitLocker / Device Encryption active: ' + ($blState.EncryptedVolumes -join '; ') + '. Run manage-bde -off ' + (Get-AmSystemDriveRoot) + ' before Sysprep.') 'Yellow'
             }
 
             # Step 5/6: Temporary Microsoft Store AutoDownload=2 Policy Lock
             Set-ToolkitActivityStep -Step 5 -Label 'Locking Microsoft Store AutoDownload policy (temporary)'
-            if (Set-StoreAutoDownloadLock) {
+            if (Set-AmStoreAutoDownloadLock) {
                 Write-ToolkitLog '[PASS] Temporary Store AutoDownload=2 lock applied (automatically deleted by Run-Sysprep.cmd before OOBE).' 'Green'
             } else {
                 $warnings++
@@ -3442,7 +3705,7 @@ function Invoke-AuditModeStartCheck {
 
             # Step 6/6: Build-Aware Store Appx Provisioning Parity Check
             Set-ToolkitActivityStep -Step 6 -Label 'Checking Store Appx provisioning parity'
-            $appxState = Get-AppxProvisioningState -BuildNumber $osState.BuildNumber
+            $appxState = Get-AmAppxProvisioningState -BuildNumber $osState.BuildNumber
             $mismatches = @($appxState.Mismatches)
             if (-not $appxState.QuerySucceeded) {
                 $warnings++
@@ -3483,7 +3746,7 @@ function Invoke-AuditModeStartCheck {
     } finally {
         $global:TOOLKIT_EXIT_CODE = $exitCode
         $activityResult = if ($exitCode -eq 0) { 'Completed' } else { 'Failed' }
-        Clear-Ps7AppxProxyTemp
+        Clear-AmPs7AppxProxyTemp
         Stop-ToolkitLog -ExitCode $exitCode
         # Leave the No-Scroll buffer and replay the session output BEFORE the close prompt,
         # so the operator can scroll back and copy text while the window waits.
@@ -3496,4 +3759,4 @@ function Invoke-AuditModeStartCheck {
 }
 # <<< COMPONENT components/AuditMode-StartCheck.ps1
 
-Invoke-AuditModeStartCheck
+Invoke-AmStartCheck

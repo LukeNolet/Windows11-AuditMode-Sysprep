@@ -1,14 +1,14 @@
 # ============================================================================
 # Component : Check-OsAndAuditState
-# Version   : 3.5.0
+# Version   : 3.6.0
 # Requires  : Windows PowerShell 5.1 or PowerShell 7.x, Set-StrictMode 2.0 safe
 # Depends on: components/shared/Toolkit-SafeHelpers.ps1, Toolkit-Log.ps1,
-#             Toolkit-PendingReboot.ps1 (Get-PendingRebootAndServicingState)
+#             Toolkit-PendingReboot.ps1 (Get-AmPendingRebootAndServicingState)
 # Purpose   : Windows 10/11 OS, Audit Mode, AD/Entra/Intune MDM & Servicing checks
 # ============================================================================
 Set-StrictMode -Version 2.0
 
-function Get-OsAndAuditState {
+function Get-AmOsAndAuditState {
     $cvPath = 'HKLM:\SOFTWARE\Microsoft\Windows NT\CurrentVersion'
     $caption = ''
     $buildStr = ''
@@ -67,7 +67,7 @@ function Get-OsAndAuditState {
     [void][int]::TryParse([string]$cleanRaw, [ref]$cleanState)
 
     $isUpgradedOs = (Test-Path -LiteralPath 'HKLM:\SYSTEM\Setup\Upgrade')
-    $isLocalSys   = Test-IsLocalSystemContext
+    $isLocalSys   = Test-AmIsLocalSystemContext
 
     return [PSCustomObject]@{
         Caption             = $caption.Trim()
@@ -86,7 +86,7 @@ function Get-OsAndAuditState {
     }
 }
 
-function Test-IsInAuditMode {
+function Test-AmIsInAuditMode {
     param(
         [Parameter(Mandatory = $true)]
         $OsState
@@ -98,7 +98,7 @@ function Test-IsInAuditMode {
     return $false
 }
 
-function Get-EntraAndMdmEnrollmentState {
+function Get-AmEntraAndMdmEnrollmentState {
     $azureAdJoined   = $false
     $domainJoined    = $false
     $workplaceJoined = $false
@@ -159,7 +159,7 @@ function Get-EntraAndMdmEnrollmentState {
     }
 }
 
-function Get-PendingRebootAndServicingState {
+function Get-AmPendingRebootAndServicingState {
     # Pending restart and servicing locks come from the shared Get-ToolkitPendingReboot
     # (components/shared/Toolkit-PendingReboot.ps1): CBS RebootPending / RebootInProgress /
     # PackagesPending, Windows Update RebootRequired, WinSxS\pending.xml and a pending
@@ -174,7 +174,7 @@ function Get-PendingRebootAndServicingState {
     $activeLocks = @($pr.ActiveServicing)
 
     # Dynamic SystemDrive free space check (Tier 1 PSDrive -> Tier 2 .NET DriveInfo)
-    $sysDrive = Get-SystemDriveRoot
+    $sysDrive = Get-AmSystemDriveRoot
     $driveLetter = $sysDrive.TrimEnd(':')
     $freeGb = -1.0
     try {
@@ -204,7 +204,7 @@ function Get-PendingRebootAndServicingState {
     }
 }
 
-function Get-SysprepAnswerFileState {
+function Get-AmSysprepAnswerFileState {
     # Read-only. Windows Setup looks for an answer file in a fixed order (Microsoft Learn,
     # "Windows Setup Automation Overview", implicit answer file search order): the
     # HKLM\SYSTEM\Setup UnattendFile value, %WINDIR%\Panther\Unattend, %WINDIR%\Panther
@@ -219,7 +219,7 @@ function Get-SysprepAnswerFileState {
         [string]$SystemDrive = ''
     )
     if ([string]::IsNullOrWhiteSpace($WinDir)) { $WinDir = 'C:\Windows' }
-    if ([string]::IsNullOrWhiteSpace($SystemDrive)) { $SystemDrive = Get-SystemDriveRoot }
+    if ([string]::IsNullOrWhiteSpace($SystemDrive)) { $SystemDrive = Get-AmSystemDriveRoot }
     $candidates = @()
     $regFile = [string](Get-ToolkitRegValue -Path 'HKLM:\SYSTEM\Setup' -Name 'UnattendFile' -DefaultValue '')
     if (-not [string]::IsNullOrWhiteSpace($regFile)) { $candidates += [Environment]::ExpandEnvironmentVariables($regFile) }

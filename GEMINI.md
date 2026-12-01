@@ -38,6 +38,10 @@ console. The files on `main` are the source of truth.
 
 ## How the code is built
 
+- Every function this tool defines uses the `Am` noun prefix (`Get-AmOsAndAuditState`),
+  set as `functionPrefix` in `toolkit.json` and checked by `tools/verify-toolkit.mjs`.
+  Module files never call `exit`. Rules: shared `docs/ARCHITECTURE.md`.
+
 - Each `.cmd` is the shared `LAUNCHER v1` block (never edited here), `#===PS1_START===`,
   then components between `# >>> COMPONENT <path>` and `# <<< COMPONENT <path>` lines.
 - Edit only `components\*.ps1`, then run `node tools/sync-components.mjs`. Never edit code

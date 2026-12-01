@@ -1,13 +1,13 @@
 # ============================================================================
 # Component : Common-Helpers
-# Version   : 3.5.0
+# Version   : 3.6.0
 # Requires  : Windows PowerShell 5.1 or PowerShell 7.x, Set-StrictMode 2.0 safe
 # Depends on: components/shared/Toolkit-SafeHelpers.ps1, Toolkit-Log.ps1
 # Purpose   : Shared StrictMode 2.0 utilities for Windows 10 & 11 Audit Mode / Sysprep
 # ============================================================================
 Set-StrictMode -Version 2.0
 
-function Get-ParentDir {
+function Get-AmParentDir {
     param(
         [Parameter(Mandatory = $true)]
         [string]$Path
@@ -23,13 +23,13 @@ function Get-ParentDir {
     }
 }
 
-function Get-SystemDriveRoot {
+function Get-AmSystemDriveRoot {
     $sd = $env:SystemDrive
     if ([string]::IsNullOrWhiteSpace($sd)) { $sd = 'C:' }
     return $sd.TrimEnd('\')
 }
 
-function Test-IsLocalSystemContext {
+function Test-AmIsLocalSystemContext {
     try {
         $id = [System.Security.Principal.WindowsIdentity]::GetCurrent()
         if ($null -ne $id -and $null -ne $id.User) {
@@ -39,7 +39,7 @@ function Test-IsLocalSystemContext {
     return ($env:USERNAME -eq 'SYSTEM')
 }
 
-function Compare-VersionStrings {
+function Compare-AmVersionStrings {
     param(
         [Parameter(Mandatory = $true)]
         [string]$VersionA,
@@ -58,7 +58,7 @@ function Compare-VersionStrings {
     return 0
 }
 
-function Clear-Ps7AppxProxyTemp {
+function Clear-AmPs7AppxProxyTemp {
     # PowerShell 7 WinPSCompatSession creates %TEMP%\remoteIpMoProxy_* folders when loading Appx
     if ($PSVersionTable.PSVersion.Major -lt 7) { return }
     try {
