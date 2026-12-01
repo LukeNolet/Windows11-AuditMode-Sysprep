@@ -4,7 +4,7 @@
 ![Autopilot Safe](https://img.shields.io/badge/Autopilot-Pre--Provisioning%20Safe-16A34A)
 ![PowerShell](https://img.shields.io/badge/PowerShell-7.x%20%2F%205.1%20StrictMode%202.0-5391FE?logo=powershell)
 ![Encoding](https://img.shields.io/badge/Encoding-ASCII%20CRLF-2EA44F)
-![Release](https://img.shields.io/badge/Release-v3.1.0-blue)
+![Release](https://img.shields.io/badge/Release-v3.1.1-blue)
 
 Hard-gated Windows 10 and Windows 11 Audit Mode preparation and System Preparation Tool (Sysprep) reseal utilities verified against official Microsoft Learn Autopilot, Microsoft Intune, and Sysprep documentation. Built on a modular `components/` architecture with multi-tier compatibility fallback layers so technicians can safely install Windows Updates and Original Equipment Manufacturer (OEM) drivers in Audit Mode and return cleanly to Out-of-Box Experience (OOBE) ready for **Windows Autopilot Pre-Provisioning (five Windows key presses)** or **golden-image capture** with zero Intune policy tattooing.
 
@@ -23,6 +23,7 @@ scripts/
 └── components/
     ├── Common-Helpers.ps1                             # StrictMode 2.0 safe helpers, version comparator & PS 7 Appx proxy cleanup
     ├── Write-ToolkitLog.ps1                           # Default UTF-8 No-BOM debug log & Start-Transcript (/NoLog opt-out)
+    ├── Toolkit-ScrollbackReplay.ps1                   # Shared component: no-scroll buffer + scrollback restore & copyable session replay at exit
     ├── Repair-ConsoleProgress.ps1                     # QuickEdit anti-pause, SleepGuard, OSC 9;4 taskbar & NoScroll buffer (/AllowScroll)
     ├── Check-OsAndAuditState.ps1                      # Win 10/11 OS metadata, Audit Mode, AD/Entra ID/Intune MDM, reboots & disk space
     ├── Check-AutopilotReadiness.ps1                   # Edition, TPM 2.0/1.2, UEFI CA 2023, policy tattoos, WinRE, Autopilot JSON & AV
@@ -62,6 +63,8 @@ Both `.cmd` launchers accept the following switches (with `/` or `-` prefix, pre
 | `/NoLog` | Disables default timestamped debug log and `Start-Transcript` recording in `logs\`. |
 | `/NoWT` | Skips automatic Windows Terminal (`wt.exe`) handoff and stays in the current console host. |
 | `/AllowScroll` | Disables the Windows Terminal alternate no-scroll screen buffer (`ESC[?1049h`) so scrollback remains enabled. |
+
+**No-scroll while running, copyable output at the end:** by default the run happens in the alternate screen buffer so the window never scrolls into empty black space. When the script finishes, fails or is stopped with Ctrl+C, scrollback is switched back on and the whole session output is printed again into the normal window (between `SESSION OUTPUT` banners), so you can scroll up, select text and copy it before pressing ENTER to close. The replay is skipped only when Sysprep is shutting the PC down. `Toolkit-ScrollbackReplay.ps1` is copied verbatim from the shared [PowerShell sub-components](https://github.com/LukeNolet/Powershell-sub-components-) collection; change it there, not here.
 
 ```cmd
 :: Unattended pre-flight verification only (does not execute sysprep.exe)

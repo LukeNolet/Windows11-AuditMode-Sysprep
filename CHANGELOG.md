@@ -5,6 +5,19 @@ All notable changes to the Windows 10 & 11 Audit Mode & Sysprep repository are d
 The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/),
 and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
+## [3.1.1] - 2026-12-01
+
+### Added
+- **Scrollback restore with a copyable session replay (`Toolkit-ScrollbackReplay.ps1`, `Repair-ConsoleProgress.ps1`, both `.cmd` orchestrators):** The no-scroll alternate buffer stays on while the tool runs. At finish, error or Ctrl+C, QuickEdit is restored first, then the normal buffer comes back and every line printed during the run is replayed with its colors between `SESSION OUTPUT` banners, so it can be scrolled and copied. The close prompt now appears after the replay, in the normal buffer, with a copy tip, and a stray Ctrl+C no longer closes the window. The replay is skipped when Sysprep is shutting the PC down. The component is a verbatim copy of `components/console/Toolkit-ScrollbackReplay.ps1` v1.0.0 from the shared PowerShell sub-components repository.
+- **Typed `GENERALIZE` confirmation for Mode `[2]` (`Run-Sysprep.cmd`):** `/generalize` cannot be undone and is preceded by a cleanup of the update cache, `%TEMP%`, `%WINDIR%\Temp` and old Panther logs. It now requires typing `GENERALIZE` (case-sensitive) instead of a single `2` + ENTER. Anything else cancels with exit code `0` and no changes.
+- **Store AutoDownload lock reminders (`Lock-StorePolicy.ps1` `Write-StoreLockReminder`, both `.cmd` orchestrators):** The temporary `AutoDownload=2` policy is removed only when `Run-Sysprep.cmd` launches `sysprep.exe`. The Start script now ends with a reminder, and `Run-Sysprep.cmd` prints a reminder whenever it stops without launching Sysprep (hard blockers, Mode `[2]` blocks, cancel, `/NonInteractive`) while the value is still set, so the deployed PC does not keep Store automatic app updates turned off.
+
+### Fixed
+- **Pre-generalize cleanup can no longer delete the run's own files (`Decode-SysprepErrors.ps1`):** `Invoke-PreGeneralizeCleanup` takes `-ProtectedPaths` (current debug log, transcript, replay file, paused flag) and skips any file or folder that is, or contains, one of them in `%WINDIR%\Temp`, `%TEMP%` and the other cleaned folders. Previously only the default `Windows-AuditSysprep-Logs` folder name was spared, so a log written to another fallback location could be deleted mid-run. `tk_replay_*` launcher files are also skipped.
+
+### Changed
+- Version `3.1.1` in both orchestrator headers and banners, the README badge and the web console labels. `Toolkit-ScrollbackReplay.ps1` is listed in the README folder tree and in the web console's component explorer.
+
 ## [3.1.0] - 2026-11-30
 
 ### Changed

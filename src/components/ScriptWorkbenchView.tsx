@@ -6,6 +6,7 @@ import sysprepScriptRaw from '../../scripts/Run-Sysprep.cmd?raw';
 import commonHelpersRaw from '../../scripts/components/Common-Helpers.ps1?raw';
 import toolkitLogRaw from '../../scripts/components/Write-ToolkitLog.ps1?raw';
 import consoleProgressRaw from '../../scripts/components/Repair-ConsoleProgress.ps1?raw';
+import scrollbackReplayRaw from '../../scripts/components/Toolkit-ScrollbackReplay.ps1?raw';
 import osAuditStateRaw from '../../scripts/components/Check-OsAndAuditState.ps1?raw';
 import autopilotReadinessRaw from '../../scripts/components/Check-AutopilotReadiness.ps1?raw';
 import offlineNetRaw from '../../scripts/components/Check-OfflineNetwork.ps1?raw';
@@ -22,6 +23,7 @@ type FileKey =
   | 'helpers'
   | 'log'
   | 'console'
+  | 'scrollback'
   | 'os-audit'
   | 'autopilot'
   | 'network'
@@ -45,7 +47,7 @@ const REPO_FILES: RepoFile[] = [
   {
     key: 'start',
     group: 'Orchestrators',
-    label: 'Audit Mode Start Orchestrator (v3.1.0)',
+    label: 'Audit Mode Start Orchestrator (v3.1.1)',
     path: 'scripts/RUN-IMMEDIATELY-NO-INTERNET-AUDIT-MODE-START.cmd',
     expectedEncoding: 'ASCII CRLF',
     content: startScriptRaw,
@@ -53,7 +55,7 @@ const REPO_FILES: RepoFile[] = [
   {
     key: 'sysprep',
     group: 'Orchestrators',
-    label: 'Run-Sysprep Orchestrator (v3.1.0)',
+    label: 'Run-Sysprep Orchestrator (v3.1.1)',
     path: 'scripts/Run-Sysprep.cmd',
     expectedEncoding: 'ASCII CRLF',
     content: sysprepScriptRaw,
@@ -81,6 +83,14 @@ const REPO_FILES: RepoFile[] = [
     path: 'scripts/components/Repair-ConsoleProgress.ps1',
     expectedEncoding: 'ASCII CRLF',
     content: consoleProgressRaw,
+  },
+  {
+    key: 'scrollback',
+    group: 'Components',
+    label: 'Toolkit-ScrollbackReplay.ps1',
+    path: 'scripts/components/Toolkit-ScrollbackReplay.ps1',
+    expectedEncoding: 'ASCII CRLF',
+    content: scrollbackReplayRaw,
   },
   {
     key: 'os-audit',
@@ -204,7 +214,7 @@ export const ScriptWorkbenchView: React.FC = () => {
               onChange={(e) => setActiveKey(e.target.value as FileKey)}
               className="rounded-md border border-slate-300 bg-white px-3 py-1.5 font-mono text-xs text-slate-900 focus:border-[#0067B8] focus:outline-none"
             >
-              <optgroup label="Orchestrators (.cmd) — v3.1.0">
+              <optgroup label="Orchestrators (.cmd) — v3.1.1">
                 {REPO_FILES.filter((f) => f.group === 'Orchestrators').map((file) => (
                   <option key={file.key} value={file.key}>
                     {file.path}
