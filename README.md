@@ -2,7 +2,7 @@
 
 ![OS](https://img.shields.io/badge/OS-Windows%2010%20%7C%20Windows%2011-0078D4?logo=windows)
 ![PowerShell](https://img.shields.io/badge/PowerShell-5.1%20%7C%207-5391FE?logo=powershell)
-![Release](https://img.shields.io/badge/Release-v3.4.0-blue)
+![Release](https://img.shields.io/badge/Release-v3.5.0-blue)
 ![License](https://img.shields.io/badge/License-MIT-green)
 
 Two PowerShell scripts for preparing a Windows 10 or Windows 11 PC in Audit Mode and
@@ -65,7 +65,7 @@ Each step prints a `[HH:mm:ss] Step N of 6` line, then `[PASS]`, `[WARN]`, `[BLO
 | 3 | Network: physical adapters that are up and default routes (`Get-NetAdapter`/`Get-NetRoute`, then `Win32_NetworkAdapterConfiguration`, then .NET) | Warning when online |
 | 4 | BitLocker / device encryption on every fixed volume (`Get-BitLockerVolume`, then `Win32_EncryptableVolume`, then `manage-bde`) | Warning (it blocks only `Run-Sysprep.cmd`) |
 | 5 | **Change:** sets `HKLM\SOFTWARE\Policies\Microsoft\WindowsStore\AutoDownload = 2` and records what was there before (see below) | Warning if the value cannot be verified |
-| 6 | Store app parity: apps installed for a user but not provisioned, or newer than the provisioned copy (`Get-AppxProvisionedPackage`, `Get-AppxPackage -AllUsers`). Each line shows the `Remove-AppxPackage` command | Warning (it blocks only Mode 2) |
+| 6 | Store app parity: apps installed for a user but not provisioned, or newer than the provisioned copy (`Get-AppxProvisionedPackage`, `Get-AppxPackage -AllUsers`). Under PowerShell 7 the per-user list is read by a separate Windows PowerShell 5.1, so the install state comes from the `InstallState` enum name and works in every display language. Each line shows the `Remove-AppxPackage` command | Warning (it blocks only Mode 2) |
 
 It ends with a summary (`Hard Blockers=0, Warnings=N`), the next steps and a reminder
 about the Store policy.
@@ -150,6 +150,14 @@ accounts, leftover policies, battery power and network state.
 | `9` | `sysprep.exe` returned `0` but wrote errors to `Panther\setuperr.log`, or `ImageState` shows the PC was not sealed |
 | `10` | `sysprep.exe` returned a non-zero exit code (the code is in the log and on screen) |
 
+When the script was started without Administrator rights and you accept the UAC prompt,
+the first window waits for the elevated window and ends with the same exit code (Ctrl+C in
+the elevated window gives `1`). If the elevated window hands the run to Windows Terminal,
+that code cannot be read and the first window ends with `0`; add `/NoWT` when a script or
+scheduled task needs the real code. Each run also deletes the toolkit's own temporary files
+in `%TEMP%` (`tk_paused_*`, `tk_replay_*`, `tk_proc_*`) that are more than a day old, which
+Ctrl+C followed by "Terminate batch job (Y/N)? Y" can leave behind.
+
 ---
 
 ## Switches, logs, running indicator and memory
@@ -220,6 +228,9 @@ Pro or higher. Older builds use registry and per-user fallbacks where newer cmdl
 - [Windows Setup states](https://learn.microsoft.com/en-us/windows-hardware/manufacture/desktop/windows-setup-states) - Microsoft Learn: `ImageState` values, including the `*_RESEAL_TO_OOBE` states that show Sysprep sealed the PC.
 - [Windows Setup Automation Overview](https://learn.microsoft.com/en-us/windows-hardware/manufacture/desktop/windows-setup-automation-overview) - Microsoft Learn: implicit answer file search order and the cached answer file in `%WINDIR%\Panther`.
 - [Sysprep fails after you remove or update Microsoft Store apps](https://learn.microsoft.com/en-us/troubleshoot/windows-client/deployment/sysprep-fails-remove-or-update-store-apps) - Microsoft Learn: `0x80073cf2` and the Store app parity check.
+- [Get-AppxPackage](https://learn.microsoft.com/en-us/powershell/module/appx/get-appxpackage) - Microsoft Learn: `-AllUsers` and the `PackageUserInformation` install state per user.
+- [PackageInstallState Enum](https://learn.microsoft.com/en-us/uwp/api/windows.management.deployment.packageinstallstate) - Microsoft Learn: install state values (`Installed`, `Staged`, `Paused`), read by name so the check does not depend on the display language.
+- [about_Windows_PowerShell_Compatibility](https://learn.microsoft.com/en-us/powershell/module/microsoft.powershell.core/about/about_windows_powershell_compatibility) - Microsoft Learn: how PowerShell 7 loads Appx through a Windows PowerShell session, which turns objects into text.
 - [Troubleshoot devices by using the dsregcmd command](https://learn.microsoft.com/en-us/entra/identity/devices/troubleshoot-device-dsregcmd) - Microsoft Learn: Entra ID join check.
 - [manage-bde off](https://learn.microsoft.com/en-us/windows-server/administration/windows-commands/manage-bde-off) - Microsoft Learn: turning BitLocker off before Sysprep (`0x80310039`).
 - [Win32_EncryptableVolume class](https://learn.microsoft.com/en-us/windows/win32/secprov/win32-encryptablevolume) - Microsoft Learn: BitLocker status in every display language.

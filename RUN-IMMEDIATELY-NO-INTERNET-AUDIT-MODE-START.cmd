@@ -3,7 +3,7 @@ setlocal EnableExtensions DisableDelayedExpansion
 :: ============================================================================
 :: Windows 10/11 Audit Mode Start Check - run first, offline, in Audit Mode
 :: File    : RUN-IMMEDIATELY-NO-INTERNET-AUDIT-MODE-START.cmd (standalone, no other files needed)
-:: Version : 3.4.0
+:: Version : 3.5.0
 :: Runtime : PowerShell 7.x when installed, else Windows PowerShell 5.1 (/ForcePS5)
 :: Help    : RUN-IMMEDIATELY-NO-INTERNET-AUDIT-MODE-START.cmd /?
 :: Source  : the PowerShell below is generated from components\ by
@@ -11,8 +11,8 @@ setlocal EnableExtensions DisableDelayedExpansion
 :: ============================================================================
 :: ---- TOOL CONFIG (read by the shared launcher block below) ---------------
 set "TOOL_NAME=Windows 10/11 Audit Mode Start Check"
-set "TOOL_VERSION=3.4.0"
-set "TOOL_TITLE=Windows 10/11 Audit Mode Start Check v3.4.0"
+set "TOOL_VERSION=3.5.0"
+set "TOOL_TITLE=Windows 10/11 Audit Mode Start Check v3.5.0"
 set "TOOL_ADMIN_REASON=Administrator rights are needed to read the Audit Mode state, check BitLocker"
 set "TOOL_ADMIN_REASON2=and Store app parity, and set the temporary Store AutoDownload policy."
 set "TOOL_UAC_DEFAULT=Y"
@@ -171,13 +171,17 @@ if not "%ERRORLEVEL%"=="1" (
   "Set-StrictMode -Version 2.0; $sp = $env:SCRIPT_PATH; if ([string]::IsNullOrWhiteSpace($sp) -or -not (Test-Path -LiteralPath $sp) -or $sp.IndexOf([char]34) -ge 0) { exit 1 }; $q = [char]34; $inner = $q + $sp + $q + $env:TK_FWD;" ^
   "if ($env:TOOLKIT_SKIP_WT_PROMPT -eq '1') { $inner += ' /NoWT' }; if (-not [string]::IsNullOrEmpty($env:TOOLKIT_POSITIONAL1)) { $inner += ' ' + $q + $env:TOOLKIT_POSITIONAL1 + $q + $env:TOOLKIT_POSITIONAL_REST };" ^
   "$cmdExe = Join-Path ([Environment]::SystemDirectory) 'cmd.exe';" ^
-  "try { Start-Process -FilePath $cmdExe -ArgumentList ('/d /c ' + $q + $inner + $q) -WorkingDirectory ([Environment]::SystemDirectory) -Verb RunAs -ErrorAction Stop } catch { exit 1 }"
-if not "%ERRORLEVEL%"=="0" (
+  "try { $p = Start-Process -FilePath $cmdExe -ArgumentList ('/d /c ' + $q + $inner + $q) -WorkingDirectory ([Environment]::SystemDirectory) -Verb RunAs -PassThru -ErrorAction Stop } catch { exit 1223 };" ^
+  "if ($null -eq $p) { exit 0 }; try { $null = $p.Handle; Write-Host '[INFO] Running in the elevated window. This window closes when it finishes.'; $p.WaitForExit(); $c = $p.ExitCode } catch { $c = 0 }; if ($null -eq $c -or [int]$c -eq 1223) { $c = 1 }; exit [int]$c"
+set "TK_ELEV_EXIT=%ERRORLEVEL%"
+if "%TK_ELEV_EXIT%"=="1223" (
     echo [ERROR] UAC elevation was cancelled, unavailable, or failed.
     pause
     exit /b 1
 )
-exit /b 0
+:: The elevated window's exit code (0 when it handed off to Windows Terminal; see README)
+if "%TK_ELEV_EXIT%"=="-1073741510" set "TK_ELEV_EXIT=1"
+exit /b %TK_ELEV_EXIT%
 
 :TK_ADMIN_OK
 :: 2. WINDOWS TERMINAL HANDOFF (keeps elevation; /NoWT or /NonInteractive skip it)
@@ -206,6 +210,7 @@ call :TOOL_ADAPTER
 if not exist "%PS_EXE%" set "PS_EXE=%PS5_EXE%"
 "%PS_EXE%" -NoProfile -ExecutionPolicy Bypass -Command ^
   "if ($ExecutionContext.SessionState.LanguageMode -ne 'FullLanguage') { Write-Host ('[ERROR] PowerShell is running in ' + $ExecutionContext.SessionState.LanguageMode + ' mode (an AppLocker or Windows Defender Application Control policy). This tool needs FullLanguage mode; ask the administrator of this PC to allow it.') -ForegroundColor Red; exit 1 };" ^
+  "try { $tp = [System.IO.Path]::GetTempPath(); $old = [DateTime]::Now.AddDays(-1); foreach ($pat in @('tk_paused_*.tmp', 'tk_replay_*.txt', 'tk_proc_*.out', 'tk_proc_*.err')) { foreach ($f in [System.IO.Directory]::GetFiles($tp, $pat)) { if ([System.IO.File]::GetLastWriteTime($f) -lt $old) { try { [System.IO.File]::Delete($f) } catch {} } } } } catch {};" ^
   "$global:TOOLKIT_EXIT_CODE = $null; try { if (-not [string]::IsNullOrWhiteSpace($env:TOOL_TITLE)) { $Host.UI.RawUI.WindowTitle = $env:TOOL_TITLE } } catch {}; $p = $env:SCRIPT_PATH;" ^
   "$lines = [System.IO.File]::ReadAllLines($p, [System.Text.Encoding]::ASCII); $m = '#' + '===PS1_START==='; $idx = [Array]::IndexOf($lines, $m);" ^
   "if ($idx -lt 0) { [Console]::Error.WriteLine('[ERROR] Embedded payload marker not found.'); exit 1 }; $code = ($lines[($idx + 1)..($lines.Length - 1)] -join [Environment]::NewLine);" ^
@@ -909,7 +914,7 @@ function Exit-ToolkitSessionGuards {
 # >>> COMPONENT components/shared/Toolkit-Activity.ps1
 # ============================================================================
 # Component : Toolkit-Activity
-# Version   : 1.0.2
+# Version   : 1.0.3
 # Requires  : Windows PowerShell 5.1 or PowerShell 7.x, Set-StrictMode 2.0 safe
 # Depends on: optional console/Toolkit-SessionGuards.ps1 (Set-ToolkitTaskbarProgress,
 #             used for the Windows Terminal tab/taskbar indicator when loaded)
@@ -1472,6 +1477,11 @@ function Invoke-ToolkitProcessWithActivity {
     } finally {
         Clear-ToolkitActivityStatus
         if ($null -ne $fs) { try { $fs.Dispose() } catch {} }
+        # Ctrl+C reaches the program too; give it a moment to exit, so its redirected
+        # output files are no longer open and can be deleted below.
+        if ($null -ne $proc -and -not $proc.HasExited) {
+            try { [void]$proc.WaitForExit(3000) } catch {}
+        }
         if ($null -ne $proc -and -not $proc.HasExited) {
             Write-Host ('[WARN] ' + $Label + ' is still running in the background (process id ' + $proc.Id + '). Let it finish before running repairs again.') -ForegroundColor Yellow
         }
@@ -2121,7 +2131,7 @@ function Get-ToolkitPendingReboot {
 # >>> COMPONENT components/Common-Helpers.ps1
 # ============================================================================
 # Component : Common-Helpers
-# Version   : 3.4.0
+# Version   : 3.5.0
 # Requires  : Windows PowerShell 5.1 or PowerShell 7.x, Set-StrictMode 2.0 safe
 # Depends on: components/shared/Toolkit-SafeHelpers.ps1, Toolkit-Log.ps1
 # Purpose   : Shared StrictMode 2.0 utilities for Windows 10 & 11 Audit Mode / Sysprep
@@ -2202,7 +2212,7 @@ function Clear-Ps7AppxProxyTemp {
 # >>> COMPONENT components/Check-OsAndAuditState.ps1
 # ============================================================================
 # Component : Check-OsAndAuditState
-# Version   : 3.4.0
+# Version   : 3.5.0
 # Requires  : Windows PowerShell 5.1 or PowerShell 7.x, Set-StrictMode 2.0 safe
 # Depends on: components/shared/Toolkit-SafeHelpers.ps1, Toolkit-Log.ps1,
 #             Toolkit-PendingReboot.ps1 (Get-PendingRebootAndServicingState)
@@ -2463,7 +2473,7 @@ function Get-SysprepAnswerFileState {
 # >>> COMPONENT components/Check-AutopilotReadiness.ps1
 # ============================================================================
 # Component : Check-AutopilotReadiness
-# Version   : 3.4.0
+# Version   : 3.5.0
 # Requires  : Windows PowerShell 5.1 or PowerShell 7.x, Set-StrictMode 2.0 safe
 # Depends on: components/shared/Toolkit-SafeHelpers.ps1, Toolkit-Log.ps1
 # Purpose   : Edition, TPM 2.0/1.2, UEFI 2023, Policy Tattoos, WinRE, Users & AV
@@ -2689,7 +2699,7 @@ function Get-AutopilotPreProvisionReadiness {
 # >>> COMPONENT components/Check-OfflineNetwork.ps1
 # ============================================================================
 # Component : Check-OfflineNetwork
-# Version   : 3.4.0
+# Version   : 3.5.0
 # Requires  : Windows PowerShell 5.1 or PowerShell 7.x, Set-StrictMode 2.0 safe
 # Depends on: components/shared/Toolkit-SafeHelpers.ps1, Toolkit-Log.ps1
 # Purpose   : 3-tier correlated offline network verification
@@ -2803,7 +2813,7 @@ function Test-OfflineNetworkState {
 # >>> COMPONENT components/Check-BitLocker.ps1
 # ============================================================================
 # Component : Check-BitLocker
-# Version   : 3.4.0
+# Version   : 3.5.0
 # Requires  : Windows PowerShell 5.1 or PowerShell 7.x, Set-StrictMode 2.0 safe
 # Depends on: components/shared/Toolkit-SafeHelpers.ps1, Toolkit-Log.ps1
 # Purpose   : 3-tier locale-independent fixed-volume BitLocker check (0x80310039)
@@ -2952,7 +2962,7 @@ function Test-AllFixedVolumesDecrypted {
 # >>> COMPONENT components/Check-AppxParity.ps1
 # ============================================================================
 # Component : Check-AppxParity
-# Version   : 3.4.0
+# Version   : 3.5.0
 # Requires  : Windows PowerShell 5.1 or PowerShell 7.x, Set-StrictMode 2.0 safe
 # Depends on: components/shared/Toolkit-SafeHelpers.ps1, Toolkit-Log.ps1
 # Purpose   : Build-aware Store AppX provisioning parity check (0x80073cf2 / KB2769827)
@@ -2961,7 +2971,10 @@ Set-StrictMode -Version 2.0
 
 function Test-AppxUserEntryInstalled {
     # True for Installed and Installed(pending removal), which both still trigger
-    # 0x80073cf2. Staged, Paused and other states return $false.
+    # 0x80073cf2. Staged, Paused and other states return $false. A live entry has an
+    # InstallState enum, whose name is the same in every display language. The text
+    # form ("SID [user]: Installed") is only a last resort, for the PowerShell 7
+    # compatibility session when Windows PowerShell 5.1 could not be started.
     param($Entry)
     if ($null -eq $Entry) { return $false }
     $iState = [string](Get-ToolkitSafeProperty -InputObject $Entry -PropertyName 'InstallState' -DefaultValue '')
@@ -2969,6 +2982,73 @@ function Test-AppxUserEntryInstalled {
     if (-not [string]::IsNullOrEmpty($iState)) { return $false }
     $eStr = [string]$Entry
     return ($eStr -match '(\]:\s*|\[|^\s*)Installed\b')
+}
+
+function ConvertTo-AppxInventoryItem {
+    # One package from Get-AppxPackage -AllUsers, reduced to the fields the parity check
+    # needs. Installed is decided here, while the package is still a live object.
+    param($Package)
+    $pui = @(Get-ToolkitSafeProperty -InputObject $Package -PropertyName 'PackageUserInformation' -DefaultValue @())
+    $installed = $false
+    foreach ($entry in $pui) {
+        if (Test-AppxUserEntryInstalled -Entry $entry) { $installed = $true; break }
+    }
+    return [PSCustomObject]@{
+        Name              = [string](Get-ToolkitSafeProperty -InputObject $Package -PropertyName 'Name' -DefaultValue '')
+        PackageFullName   = [string](Get-ToolkitSafeProperty -InputObject $Package -PropertyName 'PackageFullName' -DefaultValue '')
+        Version           = [string](Get-ToolkitSafeProperty -InputObject $Package -PropertyName 'Version' -DefaultValue '0.0.0.0')
+        IsFramework       = [bool](Get-ToolkitSafeProperty -InputObject $Package -PropertyName 'IsFramework' -DefaultValue $false)
+        IsResourcePackage = [bool](Get-ToolkitSafeProperty -InputObject $Package -PropertyName 'IsResourcePackage' -DefaultValue $false)
+        NonRemovable      = [bool](Get-ToolkitSafeProperty -InputObject $Package -PropertyName 'NonRemovable' -DefaultValue $false)
+        SignatureKind     = [string](Get-ToolkitSafeProperty -InputObject $Package -PropertyName 'SignatureKind' -DefaultValue '')
+        Installed         = $installed
+    }
+}
+
+function Invoke-AppxInventoryInWindowsPowerShell {
+    # PowerShell 7 only. Loading Appx through the Windows PowerShell compatibility session
+    # turns each PackageUserInformation entry into display text ("SID [user]: Installed"),
+    # which follows the display language. Here a separate Windows PowerShell 5.1 reads
+    # the live objects instead: InstallState is an enum there, and an enum name is the
+    # same in every display language. Returns $null when that is not possible; the
+    # caller then falls back to the compatibility session.
+    $ps5 = [string]$env:PS5_EXE
+    if ([string]::IsNullOrWhiteSpace($ps5) -or -not (Test-Path -LiteralPath $ps5)) {
+        $ps5 = Join-Path ([Environment]::SystemDirectory) 'WindowsPowerShell\v1.0\powershell.exe'
+    }
+    if (-not (Test-Path -LiteralPath $ps5)) { return $null }
+    $child = @(
+        '$ErrorActionPreference = ''Stop'''
+        'Import-Module Appx -DisableNameChecking -WarningAction SilentlyContinue'
+        '$out = @(foreach ($p in @(Get-AppxPackage -AllUsers)) {'
+        '    $inst = $false'
+        '    foreach ($u in @($p.PackageUserInformation)) { if ($null -ne $u -and ([string]$u.InstallState) -like ''Installed*'') { $inst = $true } }'
+        '    [pscustomobject]@{ Name = [string]$p.Name; PackageFullName = [string]$p.PackageFullName; Version = [string]$p.Version;'
+        '        IsFramework = [bool]$p.IsFramework; IsResourcePackage = [bool]$p.IsResourcePackage; NonRemovable = [bool]$p.NonRemovable;'
+        '        SignatureKind = [string]$p.SignatureKind; Installed = $inst }'
+        '})'
+        '[Console]::Out.Write(''TKJSON:'' + (ConvertTo-Json -InputObject $out -Compress -Depth 3))'
+    ) -join "`n"
+    $enc = [Convert]::ToBase64String([System.Text.Encoding]::Unicode.GetBytes($child))
+    $res = Invoke-ToolkitNativeCommand -FilePath $ps5 -Arguments @('-NoProfile', '-NonInteractive', '-ExecutionPolicy', 'Bypass', '-EncodedCommand', $enc)
+    if ($res.ExitCode -ne 0) {
+        Write-ToolkitDebugOnly ('[DEBUG] Appx inventory in Windows PowerShell failed (rc=' + $res.ExitCode + '): ' + (@($res.Output) -join ' '))
+        return $null
+    }
+    $json = $null
+    foreach ($line in @($res.Output)) {
+        $i = ([string]$line).IndexOf('TKJSON:')
+        if ($i -ge 0) { $json = ([string]$line).Substring($i + 7) }
+    }
+    if ($null -eq $json) { return $null }
+    if ([string]::IsNullOrWhiteSpace($json)) { return ,@() }
+    try {
+        $items = @(ConvertFrom-Json -InputObject $json -ErrorAction Stop)
+    } catch {
+        return $null
+    }
+    # Windows PowerShell 5.1 returns a JSON array as one object; PowerShell 7 unrolls it.
+    return ,@($items | ForEach-Object { $_ } | Where-Object { $null -ne $_ })
 }
 
 function Get-AppxProvisioningState {
@@ -3025,35 +3105,25 @@ function Get-AppxProvisioningState {
     if ($provQueryOk) {
         if (Get-Command -Name 'Get-AppxPackage' -ErrorAction SilentlyContinue) {
             try {
-                $userPkgs = @(Get-AppxPackage -AllUsers -ErrorAction Stop)
+                # PowerShell 7: read the packages in a separate Windows PowerShell 5.1, so the
+                # install state is never parsed from translated display text. Windows
+                # PowerShell 5.1 (or PowerShell 7 when that child fails) reads them here.
+                $userPkgs = $null
+                if ($PSVersionTable.PSVersion.Major -ge 7) { $userPkgs = Invoke-AppxInventoryInWindowsPowerShell }
+                if ($null -eq $userPkgs) {
+                    $userPkgs = @(@(Get-AppxPackage -AllUsers -ErrorAction Stop) | ForEach-Object { ConvertTo-AppxInventoryItem -Package $_ })
+                }
                 $userQueryOk = $true
-                foreach ($up in $userPkgs) {
-                    $isFw   = [bool](Get-ToolkitSafeProperty -InputObject $up -PropertyName 'IsFramework' -DefaultValue $false)
-                    $isRes  = [bool](Get-ToolkitSafeProperty -InputObject $up -PropertyName 'IsResourcePackage' -DefaultValue $false)
-                    $nonRem = [bool](Get-ToolkitSafeProperty -InputObject $up -PropertyName 'NonRemovable' -DefaultValue $false)
-                    if ($isFw -or $isRes -or $nonRem) { continue }
+                foreach ($up in @($userPkgs)) {
+                    if ($up.IsFramework -or $up.IsResourcePackage -or $up.NonRemovable) { continue }
+                    if ([string]$up.SignatureKind -notin @('Store', 'Developer', 'Enterprise')) { continue }
+                    # Installed includes Installed(pending removal), which still triggers 0x80073cf2
+                    if (-not $up.Installed) { continue }
 
-                    $sig = [string](Get-ToolkitSafeProperty -InputObject $up -PropertyName 'SignatureKind' -DefaultValue '')
-                    if ($sig -notin @('Store', 'Developer', 'Enterprise')) { continue }
-
-                    # Verify installed (including Installed(pending removal) which still triggers 0x80073cf2)
-                    $pui = @(Get-ToolkitSafeProperty -InputObject $up -PropertyName 'PackageUserInformation' -DefaultValue @())
-                    $isInstalled = $false
-                    foreach ($entry in $pui) {
-                        # Windows PowerShell gives PackageUserInformation objects with an
-                        # InstallState. PowerShell 7 loads Appx through the Windows
-                        # PowerShell compatibility session, and there each entry can arrive
-                        # as text such as "S-1-5-21-...-500 [Administrator]: Installed".
-                        if (Test-AppxUserEntryInstalled -Entry $entry) {
-                            $isInstalled = $true
-                            break
-                        }
-                    }
-                    if (-not $isInstalled) { continue }
-
-                    $name = [string](Get-ToolkitSafeProperty -InputObject $up -PropertyName 'Name' -DefaultValue '')
-                    $full = [string](Get-ToolkitSafeProperty -InputObject $up -PropertyName 'PackageFullName' -DefaultValue '')
-                    $ver  = [string](Get-ToolkitSafeProperty -InputObject $up -PropertyName 'Version' -DefaultValue '0.0.0.0')
+                    $name = [string]$up.Name
+                    $full = [string]$up.PackageFullName
+                    $ver  = [string]$up.Version
+                    if ([string]::IsNullOrWhiteSpace($ver)) { $ver = '0.0.0.0' }
                     if ([string]::IsNullOrWhiteSpace($name) -or [string]::IsNullOrWhiteSpace($full)) { continue }
 
                     $remCmd = if ($supportsAllUsers) {
@@ -3097,7 +3167,7 @@ function Get-AppxProvisioningMismatches {
 # >>> COMPONENT components/Lock-StorePolicy.ps1
 # ============================================================================
 # Component : Lock-StorePolicy
-# Version   : 3.4.0
+# Version   : 3.5.0
 # Requires  : Windows PowerShell 5.1 or PowerShell 7.x, Set-StrictMode 2.0 safe
 # Depends on: components/shared/Toolkit-SafeHelpers.ps1, Toolkit-Log.ps1
 # Purpose   : Temporary Store AutoDownload=2 lock & zero-tattoo cleanup for Intune.
@@ -3227,7 +3297,7 @@ function Remove-StoreAutoDownloadLock {
 # >>> COMPONENT components/AuditMode-StartCheck.ps1
 # ============================================================================
 # Component : AuditMode-StartCheck
-# Version   : 3.4.0
+# Version   : 3.5.0
 # Requires  : Windows PowerShell 5.1 or PowerShell 7.x, Set-StrictMode 2.0 safe
 # Depends on: every other component embedded in
 #             RUN-IMMEDIATELY-NO-INTERNET-AUDIT-MODE-START.cmd

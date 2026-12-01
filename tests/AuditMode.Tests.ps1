@@ -27,6 +27,7 @@ BeforeAll {
 
     # Console and log stubs (the real ones live in components\shared and draw on screen)
     function Write-ToolkitLog { param($Message, $Color) }
+    function Write-ToolkitDebugOnly { param($Message) }
     function Write-StoreLockReminder { }
     function Enter-ToolkitSessionGuards { param($AllowScroll, $NonInteractive) }
     function Exit-ToolkitSessionGuards { param([switch]$NoReplay) }
@@ -96,9 +97,45 @@ Describe 'Test-AppxUserEntryInstalled' {
     }
 }
 
+Describe 'Invoke-AppxInventoryInWindowsPowerShell' {
+    BeforeEach {
+        Mock Test-Path { $true }
+        Mock Write-ToolkitDebugOnly { }
+    }
+    It 'reads the package list that Windows PowerShell 5.1 writes as JSON' {
+        Mock Invoke-ToolkitNativeCommand {
+            [pscustomobject]@{ ExitCode = 0; Output = @('TKJSON:[{"Name":"A","PackageFullName":"A_1","Version":"1.0","IsFramework":false,"IsResourcePackage":false,"NonRemovable":false,"SignatureKind":"Store","Installed":true},{"Name":"B","PackageFullName":"B_1","Version":"2.0","IsFramework":false,"IsResourcePackage":false,"NonRemovable":false,"SignatureKind":"Store","Installed":false}]') }
+        }
+        $r = @(Invoke-AppxInventoryInWindowsPowerShell)
+        $r.Count | Should -Be 2
+        $r[0].Name | Should -Be 'A'
+        $r[0].Installed | Should -BeTrue
+        $r[1].Installed | Should -BeFalse
+    }
+    It 'reads a single package (JSON object, not array)' {
+        Mock Invoke-ToolkitNativeCommand {
+            [pscustomobject]@{ ExitCode = 0; Output = @('TKJSON:{"Name":"A","PackageFullName":"A_1","Version":"1.0","IsFramework":false,"IsResourcePackage":false,"NonRemovable":false,"SignatureKind":"Store","Installed":true}') }
+        }
+        @(Invoke-AppxInventoryInWindowsPowerShell).Count | Should -Be 1
+    }
+    It 'returns an empty list, not $null, when there are no packages' {
+        Mock Invoke-ToolkitNativeCommand { [pscustomobject]@{ ExitCode = 0; Output = @('TKJSON:[]') } }
+        $r = Invoke-AppxInventoryInWindowsPowerShell
+        $null -eq $r | Should -BeFalse
+        @($r).Count | Should -Be 0
+    }
+    It 'returns $null (fall back) when Windows PowerShell fails or writes no result' {
+        Mock Invoke-ToolkitNativeCommand { [pscustomobject]@{ ExitCode = 1; Output = @('Import-Module : failed') } }
+        $null -eq (Invoke-AppxInventoryInWindowsPowerShell) | Should -BeTrue
+        Mock Invoke-ToolkitNativeCommand { [pscustomobject]@{ ExitCode = 0; Output = @('nothing') } }
+        $null -eq (Invoke-AppxInventoryInWindowsPowerShell) | Should -BeTrue
+    }
+}
+
 Describe 'Get-AppxProvisioningState' {
     BeforeEach {
         Mock Import-Module { }
+        Mock Invoke-AppxInventoryInWindowsPowerShell { $null }
         Mock Get-AppxProvisionedPackage {
             @([pscustomobject]@{ DisplayName = 'Microsoft.WindowsCalculator'; Version = '11.0.0.0' })
         }
@@ -142,6 +179,16 @@ Describe 'Get-AppxProvisioningState' {
             @([pscustomobject]@{ Name = 'D'; PackageFullName = 'D_1'; Version = '1.0'; IsFramework = $false; IsResourcePackage = $false; NonRemovable = $false; SignatureKind = 'Store'; PackageUserInformation = @('x [y]: Installed') })
         }
         @((Get-AppxProvisioningState -BuildNumber 16299).Mismatches)[0] | Should -Not -Match '-AllUsers'
+    }
+    It 'uses the Windows PowerShell 5.1 package list on PowerShell 7' -Skip:($PSVersionTable.PSVersion.Major -lt 7) {
+        Mock Invoke-AppxInventoryInWindowsPowerShell {
+            ,@([pscustomobject]@{ Name = 'Contoso.App'; PackageFullName = 'Contoso.App_1_x64__abc'; Version = '1.0'; IsFramework = $false; IsResourcePackage = $false; NonRemovable = $false; SignatureKind = 'Store'; Installed = $true })
+        }
+        Mock Get-AppxPackage { throw 'must not be called' }
+        $st = Get-AppxProvisioningState -BuildNumber 22631
+        $st.QuerySucceeded | Should -BeTrue
+        @($st.Mismatches).Count | Should -Be 1
+        Should -Invoke Get-AppxPackage -Times 0 -Exactly
     }
     It 'reports a failed query instead of "no mismatches"' {
         Mock Get-AppxProvisionedPackage { throw 'access denied' }
