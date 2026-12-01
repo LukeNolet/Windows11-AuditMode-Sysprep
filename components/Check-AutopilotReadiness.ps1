@@ -1,4 +1,10 @@
-# Check-AutopilotReadiness.ps1 - Edition, TPM 2.0/1.2, UEFI 2023, Policy Tattoos, WinRE, Users & AV (v3.1.0)
+# ============================================================================
+# Component : Check-AutopilotReadiness
+# Version   : 3.2.0
+# Requires  : Windows PowerShell 5.1 or PowerShell 7.x, Set-StrictMode 2.0 safe
+# Depends on: components/shared/Toolkit-SafeHelpers.ps1, Toolkit-Log.ps1
+# Purpose   : Edition, TPM 2.0/1.2, UEFI 2023, Policy Tattoos, WinRE, Users & AV
+# ============================================================================
 Set-StrictMode -Version 2.0
 
 function Get-AutopilotPreProvisionReadiness {
@@ -24,14 +30,14 @@ function Get-AutopilotPreProvisionReadiness {
         $tpmCim = Get-CimInstance -Namespace 'root\CIMV2\Security\MicrosoftTpm' -ClassName 'Win32_Tpm' -ErrorAction Stop | Select-Object -First 1
         if ($null -ne $tpmCim) {
             $tpmPresent = $true
-            $specRaw = [string](Get-SafeProperty -InputObject $tpmCim -PropertyName 'SpecVersion' -DefaultValue '')
+            $specRaw = [string](Get-ToolkitSafeProperty -InputObject $tpmCim -PropertyName 'SpecVersion' -DefaultValue '')
             if (-not [string]::IsNullOrWhiteSpace($specRaw)) {
                 $parts = @($specRaw -split ',')
                 $tpmSpecVersion = $parts[0].Trim()
                 if ($tpmSpecVersion -match '^2\.0') { $tpm20 = $true }
             }
-            $isEnabled   = [bool](Get-SafeProperty -InputObject $tpmCim -PropertyName 'IsEnabled_InitialValue' -DefaultValue $false)
-            $isActivated = [bool](Get-SafeProperty -InputObject $tpmCim -PropertyName 'IsActivated_InitialValue' -DefaultValue $false)
+            $isEnabled   = [bool](Get-ToolkitSafeProperty -InputObject $tpmCim -PropertyName 'IsEnabled_InitialValue' -DefaultValue $false)
+            $isActivated = [bool](Get-ToolkitSafeProperty -InputObject $tpmCim -PropertyName 'IsActivated_InitialValue' -DefaultValue $false)
             $tpmReady    = ($isEnabled -and $isActivated)
         }
     } catch {}
@@ -41,8 +47,8 @@ function Get-AutopilotPreProvisionReadiness {
             try {
                 $tpmObj = Get-Tpm -ErrorAction Stop
                 if ($null -ne $tpmObj) {
-                    $pVal = [bool](Get-SafeProperty -InputObject $tpmObj -PropertyName 'TpmPresent' -DefaultValue $false)
-                    $rVal = [bool](Get-SafeProperty -InputObject $tpmObj -PropertyName 'TpmReady' -DefaultValue $false)
+                    $pVal = [bool](Get-ToolkitSafeProperty -InputObject $tpmObj -PropertyName 'TpmPresent' -DefaultValue $false)
+                    $rVal = [bool](Get-ToolkitSafeProperty -InputObject $tpmObj -PropertyName 'TpmReady' -DefaultValue $false)
                     if ($pVal) { $tpmPresent = $true }
                     if ($rVal) { $tpmReady = $true }
                 }
@@ -67,7 +73,7 @@ function Get-AutopilotPreProvisionReadiness {
         }
     }
     if ($firmwareType -eq 'Unknown') {
-        $sbReg = Get-RegVal -Path 'HKLM:\SYSTEM\CurrentControlSet\Control\SecureBoot\State' -Name 'UEFISecureBootEnabled' -DefaultValue $null
+        $sbReg = Get-ToolkitRegValue -Path 'HKLM:\SYSTEM\CurrentControlSet\Control\SecureBoot\State' -Name 'UEFISecureBootEnabled' -DefaultValue $null
         if ($null -ne $sbReg) {
             $firmwareType = 'UEFI'
             $secureBootEnabled = ([int]$sbReg -eq 1)
@@ -80,7 +86,7 @@ function Get-AutopilotPreProvisionReadiness {
         if (Get-Command -Name 'Get-SecureBootUEFI' -ErrorAction SilentlyContinue) {
             try {
                 $dbObj = Get-SecureBootUEFI -Name 'db' -ErrorAction Stop
-                $dbBytes = @(Get-SafeProperty -InputObject $dbObj -PropertyName 'Bytes' -DefaultValue @())
+                $dbBytes = @(Get-ToolkitSafeProperty -InputObject $dbObj -PropertyName 'Bytes' -DefaultValue @())
                 if ($dbBytes.Count -gt 0) {
                     $dbAscii = [System.Text.Encoding]::ASCII.GetString([byte[]]$dbBytes)
                     if ($dbAscii -match 'Windows UEFI CA 2023') {
@@ -89,7 +95,7 @@ function Get-AutopilotPreProvisionReadiness {
                 }
             } catch {}
         }
-        $servStatus = [string](Get-RegVal -Path 'HKLM:\SYSTEM\CurrentControlSet\Control\SecureBoot\Servicing' -Name 'UEFICA2023Status' -DefaultValue '')
+        $servStatus = [string](Get-ToolkitRegValue -Path 'HKLM:\SYSTEM\CurrentControlSet\Control\SecureBoot\Servicing' -Name 'UEFICA2023Status' -DefaultValue '')
         if (-not [string]::IsNullOrWhiteSpace($servStatus)) {
             $uefi2023Status = $servStatus
             if ($servStatus -eq 'Updated') { $has2023Cert = $true }
@@ -103,8 +109,8 @@ function Get-AutopilotPreProvisionReadiness {
         try {
             $lu = @(Get-LocalUser -ErrorAction Stop)
             foreach ($u in $lu) {
-                $sid = [string](Get-SafeProperty -InputObject $u -PropertyName 'SID' -DefaultValue '')
-                $n   = [string](Get-SafeProperty -InputObject $u -PropertyName 'Name' -DefaultValue '')
+                $sid = [string](Get-ToolkitSafeProperty -InputObject $u -PropertyName 'SID' -DefaultValue '')
+                $n   = [string](Get-ToolkitSafeProperty -InputObject $u -PropertyName 'Name' -DefaultValue '')
                 if ($sid -match '-(500|501|503|504)$') { continue }
                 if (-not [string]::IsNullOrWhiteSpace($n) -and ($builtInUsers -notcontains $n)) {
                     $extraLocalUsers += $n
@@ -115,8 +121,8 @@ function Get-AutopilotPreProvisionReadiness {
         try {
             $wmiUsers = @(Get-CimInstance -ClassName 'Win32_UserAccount' -Filter 'LocalAccount = True' -ErrorAction Stop)
             foreach ($u in $wmiUsers) {
-                $sid = [string](Get-SafeProperty -InputObject $u -PropertyName 'SID' -DefaultValue '')
-                $n   = [string](Get-SafeProperty -InputObject $u -PropertyName 'Name' -DefaultValue '')
+                $sid = [string](Get-ToolkitSafeProperty -InputObject $u -PropertyName 'SID' -DefaultValue '')
+                $n   = [string](Get-ToolkitSafeProperty -InputObject $u -PropertyName 'Name' -DefaultValue '')
                 if ($sid -match '-(500|501|503|504)$') { continue }
                 if (-not [string]::IsNullOrWhiteSpace($n) -and ($builtInUsers -notcontains $n)) {
                     $extraLocalUsers += $n
@@ -145,16 +151,16 @@ function Get-AutopilotPreProvisionReadiness {
     $policyWarnings = @()
     $wuPath = 'HKLM:\SOFTWARE\Policies\Microsoft\Windows\WindowsUpdate'
     $wuAuPath = 'HKLM:\SOFTWARE\Policies\Microsoft\Windows\WindowsUpdate\AU'
-    $wuServer = [string](Get-RegVal -Path $wuPath -Name 'WUServer' -DefaultValue '')
-    $useWuServer = Get-RegVal -Path $wuAuPath -Name 'UseWUServer' -DefaultValue $null
+    $wuServer = [string](Get-ToolkitRegValue -Path $wuPath -Name 'WUServer' -DefaultValue '')
+    $useWuServer = Get-ToolkitRegValue -Path $wuAuPath -Name 'UseWUServer' -DefaultValue $null
     if (-not [string]::IsNullOrWhiteSpace($wuServer) -or ($null -ne $useWuServer -and [int]$useWuServer -eq 1)) {
         $policyWarnings += ('WSUS policy configured (WUServer=' + $wuServer + ', UseWUServer=' + $useWuServer + ')')
     }
-    $noAutoUpdate = Get-RegVal -Path $wuAuPath -Name 'NoAutoUpdate' -DefaultValue $null
+    $noAutoUpdate = Get-ToolkitRegValue -Path $wuAuPath -Name 'NoAutoUpdate' -DefaultValue $null
     if ($null -ne $noAutoUpdate -and [int]$noAutoUpdate -eq 1) {
         $policyWarnings += 'Windows Update policy tattoo: NoAutoUpdate=1'
     }
-    $allowTelem = Get-RegVal -Path 'HKLM:\SOFTWARE\Policies\Microsoft\Windows\DataCollection' -Name 'AllowTelemetry' -DefaultValue $null
+    $allowTelem = Get-ToolkitRegValue -Path 'HKLM:\SOFTWARE\Policies\Microsoft\Windows\DataCollection' -Name 'AllowTelemetry' -DefaultValue $null
     if ($null -ne $allowTelem -and [int]$allowTelem -eq 0) {
         $policyWarnings += 'Telemetry policy tattoo: AllowTelemetry=0 (may affect Intune/Autopilot reporting)'
     }
@@ -187,7 +193,7 @@ function Get-AutopilotPreProvisionReadiness {
     try {
         $avList = @(Get-CimInstance -Namespace 'root\SecurityCenter2' -ClassName 'AntivirusProduct' -ErrorAction Stop)
         foreach ($av in $avList) {
-            $avName = [string](Get-SafeProperty -InputObject $av -PropertyName 'displayName' -DefaultValue '')
+            $avName = [string](Get-ToolkitSafeProperty -InputObject $av -PropertyName 'displayName' -DefaultValue '')
             if ([string]::IsNullOrWhiteSpace($avName)) { continue }
             if ($avName -notmatch '^(Windows Defender|Microsoft Defender Antivirus)$') {
                 if ($thirdPartyAv -notcontains $avName) { $thirdPartyAv += $avName }

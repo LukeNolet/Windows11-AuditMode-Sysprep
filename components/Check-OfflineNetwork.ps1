@@ -1,4 +1,10 @@
-# Check-OfflineNetwork.ps1 - 3-tier correlated offline network verification (v3.1.0)
+# ============================================================================
+# Component : Check-OfflineNetwork
+# Version   : 3.2.0
+# Requires  : Windows PowerShell 5.1 or PowerShell 7.x, Set-StrictMode 2.0 safe
+# Depends on: components/shared/Toolkit-SafeHelpers.ps1, Toolkit-Log.ps1
+# Purpose   : 3-tier correlated offline network verification
+# ============================================================================
 Set-StrictMode -Version 2.0
 
 function Test-OfflineNetworkState {
@@ -13,16 +19,16 @@ function Test-OfflineNetworkState {
             $t1Active = @()
             $t1Routed = @()
             $physUp = @(Get-NetAdapter -Physical -ErrorAction Stop | Where-Object {
-                [string](Get-SafeProperty -InputObject $_ -PropertyName 'Status' -DefaultValue '') -eq 'Up'
+                [string](Get-ToolkitSafeProperty -InputObject $_ -PropertyName 'Status' -DefaultValue '') -eq 'Up'
             })
             foreach ($nic in $physUp) {
-                $nName = [string](Get-SafeProperty -InputObject $nic -PropertyName 'Name' -DefaultValue 'PhysicalNIC')
+                $nName = [string](Get-ToolkitSafeProperty -InputObject $nic -PropertyName 'Name' -DefaultValue 'PhysicalNIC')
                 if ($t1Active -notcontains $nName) { $t1Active += $nName }
             }
 
             $allRoutes = @(Get-NetRoute -ErrorAction Stop | Where-Object {
-                $dp = [string](Get-SafeProperty -InputObject $_ -PropertyName 'DestinationPrefix' -DefaultValue '')
-                $nh = [string](Get-SafeProperty -InputObject $_ -PropertyName 'NextHop' -DefaultValue '')
+                $dp = [string](Get-ToolkitSafeProperty -InputObject $_ -PropertyName 'DestinationPrefix' -DefaultValue '')
+                $nh = [string](Get-ToolkitSafeProperty -InputObject $_ -PropertyName 'NextHop' -DefaultValue '')
                 (($dp -eq '0.0.0.0/0') -or ($dp -eq '::/0')) -and ($nh -ne '0.0.0.0') -and ($nh -ne '::')
             })
 
@@ -30,17 +36,17 @@ function Test-OfflineNetworkState {
                 $allNics = @(Get-NetAdapter -ErrorAction SilentlyContinue)
                 $nicByIdx = @{}
                 foreach ($a in $allNics) {
-                    $idx = Get-SafeProperty -InputObject $a -PropertyName 'ifIndex' -DefaultValue $null
+                    $idx = Get-ToolkitSafeProperty -InputObject $a -PropertyName 'ifIndex' -DefaultValue $null
                     if ($null -ne $idx) { $nicByIdx[[int]$idx] = $a }
                 }
                 foreach ($rt in $allRoutes) {
-                    $ifIdx = Get-SafeProperty -InputObject $rt -PropertyName 'ifIndex' -DefaultValue $null
+                    $ifIdx = Get-ToolkitSafeProperty -InputObject $rt -PropertyName 'ifIndex' -DefaultValue $null
                     if ($null -eq $ifIdx) { continue }
                     if ($nicByIdx.ContainsKey([int]$ifIdx)) {
                         $matched = $nicByIdx[[int]$ifIdx]
-                        $mName = [string](Get-SafeProperty -InputObject $matched -PropertyName 'Name' -DefaultValue '')
-                        $mDesc = [string](Get-SafeProperty -InputObject $matched -PropertyName 'InterfaceDescription' -DefaultValue '')
-                        $mStat = [string](Get-SafeProperty -InputObject $matched -PropertyName 'Status' -DefaultValue '')
+                        $mName = [string](Get-ToolkitSafeProperty -InputObject $matched -PropertyName 'Name' -DefaultValue '')
+                        $mDesc = [string](Get-ToolkitSafeProperty -InputObject $matched -PropertyName 'InterfaceDescription' -DefaultValue '')
+                        $mStat = [string](Get-ToolkitSafeProperty -InputObject $matched -PropertyName 'Status' -DefaultValue '')
                         if ($mStat -ne 'Up') { continue }
                         # Ignore local-only Hyper-V / WSL / Loopback virtual switches
                         if ($mName -match 'vEthernet.*(WSL|Default Switch)|Loopback' -or $mDesc -match 'Loopback') { continue }
@@ -60,9 +66,9 @@ function Test-OfflineNetworkState {
         try {
             $cfgs = @(Get-CimInstance -ClassName 'Win32_NetworkAdapterConfiguration' -Filter 'IPEnabled = True' -ErrorAction Stop)
             foreach ($c in $cfgs) {
-                $gws = @(Get-SafeProperty -InputObject $c -PropertyName 'DefaultIPGateway' -DefaultValue @())
+                $gws = @(Get-ToolkitSafeProperty -InputObject $c -PropertyName 'DefaultIPGateway' -DefaultValue @())
                 if ($gws.Count -gt 0) {
-                    $desc = [string](Get-SafeProperty -InputObject $c -PropertyName 'Description' -DefaultValue 'ActiveNIC')
+                    $desc = [string](Get-ToolkitSafeProperty -InputObject $c -PropertyName 'Description' -DefaultValue 'ActiveNIC')
                     if ($desc -notmatch 'Loopback') {
                         if ($activeAdapters -notcontains $desc) { $activeAdapters += $desc }
                         if ($routedAdapters -notcontains $desc) { $routedAdapters += $desc }

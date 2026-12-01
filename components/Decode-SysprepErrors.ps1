@@ -1,4 +1,10 @@
-# Decode-SysprepErrors.ps1 - Panther setuperr.log HRESULT decoder & Mode [2] pre-generalize cleanup (v3.1.1)
+# ============================================================================
+# Component : Decode-SysprepErrors
+# Version   : 3.2.0
+# Requires  : Windows PowerShell 5.1 or PowerShell 7.x, Set-StrictMode 2.0 safe
+# Depends on: components/shared/Toolkit-SafeHelpers.ps1, Toolkit-Log.ps1
+# Purpose   : Panther setuperr.log HRESULT decoder & Mode [2] pre-generalize cleanup
+# ============================================================================
 Set-StrictMode -Version 2.0
 
 function Get-SysprepPantherLogPaths {
@@ -68,7 +74,7 @@ function Get-SysprepErrorDiagnosis {
         $notes += '0x80310039: BitLocker / Device Encryption active. Run manage-bde -off %SystemDrive% and wait for 0.0% Fully Decrypted.'
     }
     if ($joined -match '0x80070005|Access is denied') {
-        $notes += '0x80070005: Access denied (Tamper Protection, third-party AV/EDR, or non-interactive SYSTEM context).'
+        $notes += '0x80070005: Access denied (Tamper Protection, third-party antivirus or endpoint security, or non-interactive SYSTEM context).'
     }
     if ($joined -match '0x80070020|sharing violation|used by another process') {
         $notes += '0x80070020: File sharing violation (active Windows Update / TiWorker / AV scanner). Reboot offline in Audit Mode and retry.'

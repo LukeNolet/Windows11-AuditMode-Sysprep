@@ -1,9 +1,14 @@
 {
   "tool": "Windows 10/11 Audit Mode & Sysprep",
   "launcherFiles": [
-    "scripts/RUN-IMMEDIATELY-NO-INTERNET-AUDIT-MODE-START.cmd",
-    "scripts/Run-Sysprep.cmd"
+    "RUN-IMMEDIATELY-NO-INTERNET-AUDIT-MODE-START.cmd",
+    "Run-Sysprep.cmd"
   ],
-  "versionFiles": ["CHANGELOG.md"],
-  "ignore": ["node_modules/", "dist/"]
+  "versionFiles": [
+    "CHANGELOG.md"
+  ],
+  "ignore": [
+    "node_modules/",
+    "dist/"
+  ]
 }

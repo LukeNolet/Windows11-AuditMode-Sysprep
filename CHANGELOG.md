@@ -5,7 +5,26 @@ All notable changes to the Windows 10 & 11 Audit Mode & Sysprep repository are d
 The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/),
 and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
-## [Unreleased]
+## [3.2.0] - 2026-12-01
+
+### Changed
+- **Standalone scripts in the repository root.** `RUN-IMMEDIATELY-NO-INTERNET-AUDIT-MODE-START.cmd` and `Run-Sysprep.cmd` now carry every component inside them, so each one runs after a single download. `scripts/` is gone; the PowerShell source is in `components/`, and `tools/sync-components.mjs` copies it into the `.cmd` files (CI checks they match).
+- **Shared components instead of local copies.** `Write-ToolkitLog.ps1`, `Repair-ConsoleProgress.ps1` and the local `Toolkit-ScrollbackReplay.ps1` are replaced by the shared `Toolkit-Log`, `Toolkit-SessionGuards`, `Toolkit-ScrollbackReplay` 1.1.0 and `Toolkit-Activity`. `Get-SafeProperty` / `Get-RegVal` are replaced by the identical shared `Get-ToolkitSafeProperty` / `Get-ToolkitRegValue`.
+- **Typed confirmation for both Sysprep modes.** Mode `[1]` now needs `SYSPREP` typed (it shuts the PC down into OOBE). Mode `[2]` still needs `GENERALIZE`, now through the shared `Read-ToolkitTypedConfirmation` (no longer case-sensitive; a timeout, ESC or three wrong answers cancel).
+- **sysprep.exe failures exit `10`.** A non-zero `sysprep.exe` exit code used to be passed through as the tool's exit code, which could clash with `1`, `2`, `8` or `9`. It is now `10`, and the real code is shown and logged.
+- Both payloads are now functions in `components/AuditMode-StartCheck.ps1` and `components/AuditMode-SysprepReseal.ps1`.
+
+### Added
+- Running indicator: `[HH:mm:ss] Step N of 6` lines, a window-title heartbeat with elapsed time, Windows Terminal taskbar progress, and `WAITING FOR INPUT` at prompts. Replaces the old title-only progress text.
+- Free-memory warning at start (1024 MB minimum, 2048 MB recommended). It never blocks.
+- `GEMINI.md` for AI assistants; README rewritten with a Sources section; 32-bit Windows PowerShell 5.1 run in CI; `.cmd` files counted as PowerShell by GitHub.
+
+### Fixed
+- **BitLocker fallback could pass an encrypted drive check wrongly or fail a decrypted one.** The `manage-bde` text check matched `0.0%` anywhere, so `100.0%` also matched. It now reads the `Percentage Encrypted`, `Protection Status` and `Conversion Status` lines. The `Win32_EncryptableVolume` tier now checks each method's `ReturnValue`.
+- Removed the made-up state name `IMAGE_STATE_GENERALIZE_COMPLETE` from the `GeneralizationState` message; the message now just says 7 is expected.
+- Replaced abbreviations that are not standard (`WU`, `AV/EDR`) with plain words.
+
+### Earlier unreleased changes included in 3.2.0
 
 ### Changed
 - **Shared launcher (LAUNCHER v1):** the `.cmd` launcher part of every script is now the shared block from [Powershell-sub-components](https://github.com/LukeNolet/Powershell-sub-components-/tree/main/launcher), byte-identical across all five toolkit repos and kept in sync by `tools/sync-launcher.mjs`. Per-script settings live in `TOOL_*` variables above the block, and a `:TOOL_ADAPTER` section maps the shared `TOOLKIT_*` variables to the names the payload already reads, so the PowerShell payload is unchanged.

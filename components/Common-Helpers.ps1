@@ -1,42 +1,11 @@
-# Common-Helpers.ps1 - Shared StrictMode 2.0 utilities for Windows 10 & 11 Audit Mode / Sysprep (v3.1.0)
+# ============================================================================
+# Component : Common-Helpers
+# Version   : 3.2.0
+# Requires  : Windows PowerShell 5.1 or PowerShell 7.x, Set-StrictMode 2.0 safe
+# Depends on: components/shared/Toolkit-SafeHelpers.ps1, Toolkit-Log.ps1
+# Purpose   : Shared StrictMode 2.0 utilities for Windows 10 & 11 Audit Mode / Sysprep
+# ============================================================================
 Set-StrictMode -Version 2.0
-
-function Get-SafeProperty {
-    param(
-        [Parameter(Mandatory = $false)]
-        $InputObject,
-        [Parameter(Mandatory = $true)]
-        [string]$PropertyName,
-        [Parameter(Mandatory = $false)]
-        $DefaultValue = $null
-    )
-    if ($null -eq $InputObject) { return $DefaultValue }
-    try {
-        $prop = $InputObject.PSObject.Properties[$PropertyName]
-        if ($null -eq $prop -or $null -eq $prop.Value) { return $DefaultValue }
-        return $prop.Value
-    } catch {
-        return $DefaultValue
-    }
-}
-
-function Get-RegVal {
-    param(
-        [Parameter(Mandatory = $true)]
-        [string]$Path,
-        [Parameter(Mandatory = $true)]
-        [string]$Name,
-        [Parameter(Mandatory = $false)]
-        $DefaultValue = $null
-    )
-    if (-not (Test-Path -LiteralPath $Path)) { return $DefaultValue }
-    try {
-        $item = Get-ItemProperty -LiteralPath $Path -Name $Name -ErrorAction SilentlyContinue
-        return (Get-SafeProperty -InputObject $item -PropertyName $Name -DefaultValue $DefaultValue)
-    } catch {
-        return $DefaultValue
-    }
-}
 
 function Get-ParentDir {
     param(

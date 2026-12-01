@@ -1,19 +1,21 @@
 import React, { useMemo, useState } from 'react';
 import { Check, Copy, Download, FileText } from 'lucide-react';
 import { inspectScriptContent } from '../lib/sysprepEngine';
-import startScriptRaw from '../../scripts/RUN-IMMEDIATELY-NO-INTERNET-AUDIT-MODE-START.cmd?raw';
-import sysprepScriptRaw from '../../scripts/Run-Sysprep.cmd?raw';
-import commonHelpersRaw from '../../scripts/components/Common-Helpers.ps1?raw';
-import toolkitLogRaw from '../../scripts/components/Write-ToolkitLog.ps1?raw';
-import consoleProgressRaw from '../../scripts/components/Repair-ConsoleProgress.ps1?raw';
-import scrollbackReplayRaw from '../../scripts/components/Toolkit-ScrollbackReplay.ps1?raw';
-import osAuditStateRaw from '../../scripts/components/Check-OsAndAuditState.ps1?raw';
-import autopilotReadinessRaw from '../../scripts/components/Check-AutopilotReadiness.ps1?raw';
-import offlineNetRaw from '../../scripts/components/Check-OfflineNetwork.ps1?raw';
-import bitLockerRaw from '../../scripts/components/Check-BitLocker.ps1?raw';
-import appxParityRaw from '../../scripts/components/Check-AppxParity.ps1?raw';
-import lockStorePolicyRaw from '../../scripts/components/Lock-StorePolicy.ps1?raw';
-import decodeErrorsRaw from '../../scripts/components/Decode-SysprepErrors.ps1?raw';
+import startScriptRaw from '../../RUN-IMMEDIATELY-NO-INTERNET-AUDIT-MODE-START.cmd?raw';
+import sysprepScriptRaw from '../../Run-Sysprep.cmd?raw';
+import commonHelpersRaw from '../../components/Common-Helpers.ps1?raw';
+import toolkitLogRaw from '../../components/shared/Toolkit-Log.ps1?raw';
+import consoleProgressRaw from '../../components/shared/Toolkit-Activity.ps1?raw';
+import scrollbackReplayRaw from '../../components/shared/Toolkit-ScrollbackReplay.ps1?raw';
+import osAuditStateRaw from '../../components/Check-OsAndAuditState.ps1?raw';
+import autopilotReadinessRaw from '../../components/Check-AutopilotReadiness.ps1?raw';
+import offlineNetRaw from '../../components/Check-OfflineNetwork.ps1?raw';
+import bitLockerRaw from '../../components/Check-BitLocker.ps1?raw';
+import appxParityRaw from '../../components/Check-AppxParity.ps1?raw';
+import lockStorePolicyRaw from '../../components/Lock-StorePolicy.ps1?raw';
+import decodeErrorsRaw from '../../components/Decode-SysprepErrors.ps1?raw';
+import startEntryRaw from '../../components/AuditMode-StartCheck.ps1?raw';
+import sysprepEntryRaw from '../../components/AuditMode-SysprepReseal.ps1?raw';
 import readmeRaw from '../../README.md?raw';
 import changelogRaw from '../../CHANGELOG.md?raw';
 
@@ -31,6 +33,8 @@ type FileKey =
   | 'appx'
   | 'store-policy'
   | 'decoder'
+  | 'start-entry'
+  | 'sysprep-entry'
   | 'readme'
   | 'changelog';
 
@@ -47,16 +51,16 @@ const REPO_FILES: RepoFile[] = [
   {
     key: 'start',
     group: 'Orchestrators',
-    label: 'Audit Mode Start Orchestrator (v3.1.1)',
-    path: 'scripts/RUN-IMMEDIATELY-NO-INTERNET-AUDIT-MODE-START.cmd',
+    label: 'Audit Mode Start Orchestrator (v3.2.0)',
+    path: 'RUN-IMMEDIATELY-NO-INTERNET-AUDIT-MODE-START.cmd',
     expectedEncoding: 'ASCII CRLF',
     content: startScriptRaw,
   },
   {
     key: 'sysprep',
     group: 'Orchestrators',
-    label: 'Run-Sysprep Orchestrator (v3.1.1)',
-    path: 'scripts/Run-Sysprep.cmd',
+    label: 'Run-Sysprep Orchestrator (v3.2.0)',
+    path: 'Run-Sysprep.cmd',
     expectedEncoding: 'ASCII CRLF',
     content: sysprepScriptRaw,
   },
@@ -64,31 +68,31 @@ const REPO_FILES: RepoFile[] = [
     key: 'helpers',
     group: 'Components',
     label: 'Common-Helpers.ps1',
-    path: 'scripts/components/Common-Helpers.ps1',
+    path: 'components/Common-Helpers.ps1',
     expectedEncoding: 'ASCII CRLF',
     content: commonHelpersRaw,
   },
   {
     key: 'log',
     group: 'Components',
-    label: 'Write-ToolkitLog.ps1',
-    path: 'scripts/components/Write-ToolkitLog.ps1',
+    label: 'Toolkit-Log.ps1 (shared)',
+    path: 'components/shared/Toolkit-Log.ps1',
     expectedEncoding: 'ASCII CRLF',
     content: toolkitLogRaw,
   },
   {
     key: 'console',
     group: 'Components',
-    label: 'Repair-ConsoleProgress.ps1',
-    path: 'scripts/components/Repair-ConsoleProgress.ps1',
+    label: 'Toolkit-Activity.ps1 (shared)',
+    path: 'components/shared/Toolkit-Activity.ps1',
     expectedEncoding: 'ASCII CRLF',
     content: consoleProgressRaw,
   },
   {
     key: 'scrollback',
     group: 'Components',
-    label: 'Toolkit-ScrollbackReplay.ps1',
-    path: 'scripts/components/Toolkit-ScrollbackReplay.ps1',
+    label: 'Toolkit-ScrollbackReplay.ps1 (shared)',
+    path: 'components/shared/Toolkit-ScrollbackReplay.ps1',
     expectedEncoding: 'ASCII CRLF',
     content: scrollbackReplayRaw,
   },
@@ -96,7 +100,7 @@ const REPO_FILES: RepoFile[] = [
     key: 'os-audit',
     group: 'Components',
     label: 'Check-OsAndAuditState.ps1',
-    path: 'scripts/components/Check-OsAndAuditState.ps1',
+    path: 'components/Check-OsAndAuditState.ps1',
     expectedEncoding: 'ASCII CRLF',
     content: osAuditStateRaw,
   },
@@ -104,7 +108,7 @@ const REPO_FILES: RepoFile[] = [
     key: 'autopilot',
     group: 'Components',
     label: 'Check-AutopilotReadiness.ps1',
-    path: 'scripts/components/Check-AutopilotReadiness.ps1',
+    path: 'components/Check-AutopilotReadiness.ps1',
     expectedEncoding: 'ASCII CRLF',
     content: autopilotReadinessRaw,
   },
@@ -112,7 +116,7 @@ const REPO_FILES: RepoFile[] = [
     key: 'network',
     group: 'Components',
     label: 'Check-OfflineNetwork.ps1',
-    path: 'scripts/components/Check-OfflineNetwork.ps1',
+    path: 'components/Check-OfflineNetwork.ps1',
     expectedEncoding: 'ASCII CRLF',
     content: offlineNetRaw,
   },
@@ -120,7 +124,7 @@ const REPO_FILES: RepoFile[] = [
     key: 'bitlocker',
     group: 'Components',
     label: 'Check-BitLocker.ps1',
-    path: 'scripts/components/Check-BitLocker.ps1',
+    path: 'components/Check-BitLocker.ps1',
     expectedEncoding: 'ASCII CRLF',
     content: bitLockerRaw,
   },
@@ -128,7 +132,7 @@ const REPO_FILES: RepoFile[] = [
     key: 'appx',
     group: 'Components',
     label: 'Check-AppxParity.ps1',
-    path: 'scripts/components/Check-AppxParity.ps1',
+    path: 'components/Check-AppxParity.ps1',
     expectedEncoding: 'ASCII CRLF',
     content: appxParityRaw,
   },
@@ -136,7 +140,7 @@ const REPO_FILES: RepoFile[] = [
     key: 'store-policy',
     group: 'Components',
     label: 'Lock-StorePolicy.ps1',
-    path: 'scripts/components/Lock-StorePolicy.ps1',
+    path: 'components/Lock-StorePolicy.ps1',
     expectedEncoding: 'ASCII CRLF',
     content: lockStorePolicyRaw,
   },
@@ -144,9 +148,25 @@ const REPO_FILES: RepoFile[] = [
     key: 'decoder',
     group: 'Components',
     label: 'Decode-SysprepErrors.ps1',
-    path: 'scripts/components/Decode-SysprepErrors.ps1',
+    path: 'components/Decode-SysprepErrors.ps1',
     expectedEncoding: 'ASCII CRLF',
     content: decodeErrorsRaw,
+  },
+  {
+    key: 'start-entry',
+    group: 'Components',
+    label: 'AuditMode-StartCheck.ps1',
+    path: 'components/AuditMode-StartCheck.ps1',
+    expectedEncoding: 'ASCII CRLF',
+    content: startEntryRaw,
+  },
+  {
+    key: 'sysprep-entry',
+    group: 'Components',
+    label: 'AuditMode-SysprepReseal.ps1',
+    path: 'components/AuditMode-SysprepReseal.ps1',
+    expectedEncoding: 'ASCII CRLF',
+    content: sysprepEntryRaw,
   },
   {
     key: 'readme',
@@ -214,14 +234,14 @@ export const ScriptWorkbenchView: React.FC = () => {
               onChange={(e) => setActiveKey(e.target.value as FileKey)}
               className="rounded-md border border-slate-300 bg-white px-3 py-1.5 font-mono text-xs text-slate-900 focus:border-[#0067B8] focus:outline-none"
             >
-              <optgroup label="Orchestrators (.cmd) — v3.1.1">
+              <optgroup label="Orchestrators (.cmd) — v3.2.0">
                 {REPO_FILES.filter((f) => f.group === 'Orchestrators').map((file) => (
                   <option key={file.key} value={file.key}>
                     {file.path}
                   </option>
                 ))}
               </optgroup>
-              <optgroup label="Modular PowerShell Components (scripts/components/)">
+              <optgroup label="PowerShell components (components/)">
                 {REPO_FILES.filter((f) => f.group === 'Components').map((file) => (
                   <option key={file.key} value={file.key}>
                     {file.path}
