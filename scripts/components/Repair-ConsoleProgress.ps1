@@ -1,4 +1,5 @@
-# Repair-ConsoleProgress.ps1 - QuickEdit anti-pause, Sleep guard, OSC 9;4 taskbar & NoScroll buffer (v3.1.0)
+# Repair-ConsoleProgress.ps1 - QuickEdit anti-pause, Sleep guard, OSC 9;4 taskbar & NoScroll buffer (v3.1.1)
+# Requires Toolkit-ScrollbackReplay.ps1 (Enter-/Exit-ToolkitAltBuffer) to be dot-sourced first.
 Set-StrictMode -Version 2.0
 
 $script:OrigConsoleMode    = [uint32]0
@@ -67,13 +68,10 @@ function Enter-RepairSessionGuards {
         } catch {}
     }
 
-    # 3. Alternate No-Scroll buffer in Windows Terminal unless /AllowScroll or /NonInteractive
+    # 3. Alternate No-Scroll buffer in Windows Terminal unless /AllowScroll or /NonInteractive.
+    #    Output is captured so Exit-RepairSessionGuards can replay it into normal scrollback.
     if ($script:IsWindowsTerminal -and $env:TOOLKIT_ALLOW_SCROLL -ne '1' -and $env:TOOLKIT_NONINTERACTIVE -ne '1') {
-        try {
-            $esc = [char]27
-            [Console]::Write(($esc + '[?1049h' + $esc + '[2J' + $esc + '[H'))
-            $script:NoScrollActive = $true
-        } catch {}
+        $script:NoScrollActive = [bool](Enter-ToolkitAltBuffer)
     }
 }
 
@@ -121,32 +119,37 @@ function Update-RepairProgressBar {
 function Exit-RepairSessionGuards {
     param(
         [Parameter(Mandatory = $false)]
-        [string]$ActivityPrefix = 'Audit Mode'
+        [string]$ActivityPrefix = 'Audit Mode',
+        [Parameter(Mandatory = $false)]
+        [switch]$NoReplay
     )
     Set-RepairTaskbarProgress -State 0 -Percent 0
 
-    if ($script:NoScrollActive) {
+    # 1. Restore QuickEdit first so the replayed text can be selected with the mouse at once
+    if (('ToolkitWin32Guard' -as [type]) -and $script:QuickEditDisabled) {
         try {
-            $esc = [char]27
-            [Console]::Write(($esc + '[?1049l'))
+            $hIn = [ToolkitWin32Guard]::GetStdHandle([ToolkitWin32Guard]::STD_INPUT_HANDLE)
+            [void][ToolkitWin32Guard]::SetConsoleMode($hIn, $script:OrigConsoleMode)
         } catch {}
+        $script:QuickEditDisabled = $false
+    }
+
+    # 2. Leave the No-Scroll buffer and replay the session output into normal scrollback
+    if ($script:NoScrollActive) {
+        if ($NoReplay) {
+            Exit-ToolkitAltBuffer -NoReplay
+        } else {
+            Exit-ToolkitAltBuffer
+        }
         $script:NoScrollActive = $false
     }
 
-    if ('ToolkitWin32Guard' -as [type]) {
-        if ($script:SleepGuardActive) {
-            try {
-                [void][ToolkitWin32Guard]::SetThreadExecutionState([ToolkitWin32Guard]::ES_CONTINUOUS)
-            } catch {}
-            $script:SleepGuardActive = $false
-        }
-        if ($script:QuickEditDisabled) {
-            try {
-                $hIn = [ToolkitWin32Guard]::GetStdHandle([ToolkitWin32Guard]::STD_INPUT_HANDLE)
-                [void][ToolkitWin32Guard]::SetConsoleMode($hIn, $script:OrigConsoleMode)
-            } catch {}
-            $script:QuickEditDisabled = $false
-        }
+    # 3. Release the idle-sleep guard
+    if (('ToolkitWin32Guard' -as [type]) -and $script:SleepGuardActive) {
+        try {
+            [void][ToolkitWin32Guard]::SetThreadExecutionState([ToolkitWin32Guard]::ES_CONTINUOUS)
+        } catch {}
+        $script:SleepGuardActive = $false
     }
 
     try {

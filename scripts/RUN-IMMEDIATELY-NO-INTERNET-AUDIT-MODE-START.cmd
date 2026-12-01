@@ -1,6 +1,6 @@
 @echo off
 setlocal EnableExtensions DisableDelayedExpansion
-:: Version: 3.1.0
+:: Version: 3.1.1
 set "SCRIPT_PATH=%~f0"
 set "SCRIPT_DIR=%~dp0"
 set "SYS_DIR=%SystemRoot%\System32"
@@ -130,6 +130,7 @@ $CompDir    = Join-Path $ScriptDir 'components'
 foreach ($cFile in @(
     'Common-Helpers.ps1',
     'Write-ToolkitLog.ps1',
+    'Toolkit-ScrollbackReplay.ps1',
     'Repair-ConsoleProgress.ps1',
     'Check-OsAndAuditState.ps1',
     'Check-AutopilotReadiness.ps1',
@@ -153,7 +154,7 @@ try {
     $env:LOG_FILE = Initialize-ToolkitLog -PreferredDir $ScriptDir -Prefix 'AuditModeStartCheck'
 
     Write-ToolkitLog '============================================================================' 'Cyan'
-    Write-ToolkitLog '  Windows 10 & 11 Audit Mode Start Check & Store Policy Lock (v3.1.0)' 'Cyan'
+    Write-ToolkitLog '  Windows 10 & 11 Audit Mode Start Check & Store Policy Lock (v3.1.1)' 'Cyan'
     Write-ToolkitLog '  (Autopilot & Intune Safe Pre-Configuration Guard)' 'DarkCyan'
     Write-ToolkitLog '============================================================================' 'Cyan'
 
@@ -293,6 +294,9 @@ try {
         Write-ToolkitLog '  2. Do NOT manually open Microsoft Store or install per-user Store apps.' 'White'
         Write-ToolkitLog '  3. Reboot as many times as needed until all updates/drivers finish (PC stays in Audit Mode).' 'White'
         Write-ToolkitLog '  4. Run Run-Sysprep.cmd and choose [1] Reseal to OOBE ONLY (/oobe /shutdown) for Autopilot Pre-provisioning.' 'White'
+        Write-ToolkitLog '[REMINDER] The temporary Store AutoDownload=2 lock is removed ONLY by Run-Sysprep.cmd when it launches sysprep.exe.' 'Yellow'
+        Write-ToolkitLog '           If you seal with the Sysprep GUI instead, first delete HKLM\SOFTWARE\Policies\Microsoft\WindowsStore\AutoDownload,' 'Yellow'
+        Write-ToolkitLog '           otherwise the deployed PC keeps Microsoft Store automatic app updates turned off.' 'Yellow'
         $exitCode = 0
     }
 } catch {
@@ -308,23 +312,11 @@ try {
     $global:TOOLKIT_EXIT_CODE = $exitCode
     Clear-Ps7AppxProxyTemp
     Stop-ToolkitLog -ExitCode $exitCode
-    if ($env:TOOLKIT_NONINTERACTIVE -ne '1') {
-        Write-Host ''
-        Write-Host '============================================================================' -ForegroundColor DarkGray
-        Write-Host 'Press ENTER to close this window...' -ForegroundColor White -NoNewline
-        try {
-            Start-Sleep -Milliseconds 250
-            while ([Console]::KeyAvailable) { [void][Console]::ReadKey($true) }
-            while ($true) {
-                $k = [Console]::ReadKey($true)
-                if ($k.Key -eq [ConsoleKey]::Enter -or $k.Key -eq [ConsoleKey]::Escape) { break }
-            }
-            Write-Host ''
-        } catch {
-            Read-Host '' | Out-Null
-        }
-        if (-not [string]::IsNullOrEmpty($env:TOOLKIT_PAUSED_FLAG)) { try { [System.IO.File]::WriteAllText($env:TOOLKIT_PAUSED_FLAG, '1') } catch {} }
-    }
+    # Leave the No-Scroll buffer and replay the session output BEFORE the close prompt,
+    # so the operator can scroll back and copy text while the window waits.
     Exit-RepairSessionGuards -ActivityPrefix 'Audit Mode Check'
+    if ($env:TOOLKIT_NONINTERACTIVE -ne '1') {
+        Wait-ToolkitExitKey -PausedFlagPath $env:TOOLKIT_PAUSED_FLAG
+    }
 }
 return

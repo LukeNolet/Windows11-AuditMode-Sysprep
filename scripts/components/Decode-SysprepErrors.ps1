@@ -1,4 +1,4 @@
-# Decode-SysprepErrors.ps1 - Panther setuperr.log HRESULT decoder & Mode [2] pre-generalize cleanup (v3.1.0)
+# Decode-SysprepErrors.ps1 - Panther setuperr.log HRESULT decoder & Mode [2] pre-generalize cleanup (v3.1.1)
 Set-StrictMode -Version 2.0
 
 function Get-SysprepPantherLogPaths {
@@ -87,10 +87,42 @@ function Get-SysprepErrorDiagnosis {
     return ($notes -join ' | ')
 }
 
+function Test-IsProtectedCleanupPath {
+    # True when $Path is one of the protected files, or a folder that contains one,
+    # so pre-generalize cleanup never deletes this run's own log, transcript,
+    # replay file or launcher flag (wherever the log fallback placed them).
+    param(
+        [Parameter(Mandatory = $true)]
+        [string]$Path,
+        [Parameter(Mandatory = $false)]
+        [AllowEmptyCollection()]
+        [string[]]$ProtectedPaths = @()
+    )
+    try {
+        $full = [System.IO.Path]::GetFullPath($Path).TrimEnd('\')
+    } catch {
+        return $false
+    }
+    foreach ($pp in $ProtectedPaths) {
+        if ([string]::IsNullOrWhiteSpace($pp)) { continue }
+        try {
+            $ppFull = [System.IO.Path]::GetFullPath($pp).TrimEnd('\')
+        } catch {
+            continue
+        }
+        if ($ppFull.Equals($full, [System.StringComparison]::OrdinalIgnoreCase)) { return $true }
+        if ($ppFull.StartsWith(($full + '\'), [System.StringComparison]::OrdinalIgnoreCase)) { return $true }
+    }
+    return $false
+}
+
 function Invoke-PreGeneralizeCleanup {
     param(
         [Parameter(Mandatory = $false)]
-        [string]$ScriptDir = ''
+        [string]$ScriptDir = '',
+        [Parameter(Mandatory = $false)]
+        [AllowEmptyCollection()]
+        [string[]]$ProtectedPaths = @()
     )
 
     # 1. Clean PS 7 WinPSCompatSession temp proxies
@@ -119,6 +151,7 @@ function Invoke-PreGeneralizeCleanup {
         if (Test-Path -LiteralPath $dir) {
             $items = @(Get-ChildItem -LiteralPath $dir -Force -ErrorAction SilentlyContinue)
             foreach ($it in $items) {
+                if (Test-IsProtectedCleanupPath -Path $it.FullName -ProtectedPaths $ProtectedPaths) { continue }
                 try { Remove-Item -LiteralPath $it.FullName -Recurse -Force -ErrorAction SilentlyContinue } catch {}
             }
         }
@@ -136,7 +169,8 @@ function Invoke-PreGeneralizeCleanup {
             if (-not $isInsideTemp) {
                 $tItems = @(Get-ChildItem -LiteralPath $tempFull -Force -ErrorAction SilentlyContinue)
                 foreach ($ti in $tItems) {
-                    if ($ti.Name -match '^tk_paused_' -or $ti.Name -ieq 'Windows-AuditSysprep-Logs') { continue }
+                    if ($ti.Name -match '^tk_(paused|replay)_' -or $ti.Name -ieq 'Windows-AuditSysprep-Logs') { continue }
+                    if (Test-IsProtectedCleanupPath -Path $ti.FullName -ProtectedPaths $ProtectedPaths) { continue }
                     try { Remove-Item -LiteralPath $ti.FullName -Recurse -Force -ErrorAction SilentlyContinue } catch {}
                 }
             }
