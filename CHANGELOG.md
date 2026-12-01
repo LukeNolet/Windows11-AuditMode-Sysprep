@@ -7,7 +7,25 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+## [3.3.0] - 2026-12-01
+
 ### Changed
+- **Pending restart uses the shared `Toolkit-PendingReboot`** (copied into
+  `components/shared/` and embedded in both scripts). `Get-PendingRebootAndServicingState`
+  keeps its fields and adds `PendingReasons`; it now also finds CBS `RebootInProgress` and
+  `PackagesPending` and a pending computer rename, and the blocker line names the reason.
+  The registry keys are read from the 64-bit view.
+- Removed the extra "waiting for input" calls around the `SYSPREP` and `GENERALIZE`
+  prompts: `Read-ToolkitTypedConfirmation` (Toolkit-Confirm 1.0.1) does this itself.
+- Mode menu heading reads "Select the Sysprep reseal mode" (no "Microsoft Learn Verified").
+- **One copy of the PDF guide:** `doc/` became `docs/` (the folder name the other toolkit
+  repositories use) and the duplicate `public/docs/` copy was removed; Vite now serves
+  `docs/` as the site root.
+- `package.json` carries the tool version (was 1.2.0) and is checked by
+  `tools/verify-toolkit.mjs` with the CHANGELOG.
+- README opening names Sysprep `/oobe` and `/generalize`, Autopilot and Intune.
+
+### Changed (shared components 1.3.1)
 - Shared components refreshed from Powershell-sub-components 1.3.1 and re-embedded with
   `tools/sync-components.mjs`: Toolkit-SafeHelpers 1.1.0 (registry reads use the 64-bit
   view, so a 32-bit PowerShell host sees the real `CurrentVersion` and servicing keys),

@@ -2,16 +2,16 @@
 
 ![OS](https://img.shields.io/badge/OS-Windows%2010%20%7C%20Windows%2011-0078D4?logo=windows)
 ![PowerShell](https://img.shields.io/badge/PowerShell-5.1%20%7C%207-5391FE?logo=powershell)
-![Release](https://img.shields.io/badge/Release-v3.2.0-blue)
+![Release](https://img.shields.io/badge/Release-v3.3.0-blue)
 ![License](https://img.shields.io/badge/License-MIT-green)
 
-Two scripts for preparing a Windows 10 or Windows 11 PC in Audit Mode and sealing it
-again with Sysprep, ready for Windows Autopilot pre-provisioning or for capturing a
-reference image. They check that the PC really is in Audit Mode and not joined to a
+Two PowerShell scripts for preparing a Windows 10 or Windows 11 PC in Audit Mode and
+sealing it again with Sysprep (`/oobe` or `/generalize`), ready for Windows Autopilot
+pre-provisioning, Intune enrollment or capturing a reference image. They check that the PC really is in Audit Mode and not joined to a
 domain, Microsoft Entra ID or Intune before changing anything, and they ask you to
 type a word before Sysprep runs.
 
-> Printable guide: [doc/Windows11_AuditMode_Sysprep_Guide.pdf](doc/Windows11_AuditMode_Sysprep_Guide.pdf)
+> Printable guide: [docs/Windows11_AuditMode_Sysprep_Guide.pdf](docs/Windows11_AuditMode_Sysprep_Guide.pdf)
 
 ---
 
@@ -58,7 +58,8 @@ Both scripts stop with exit code `2`, before changing anything, when:
 * the PC is joined to Active Directory or Microsoft Entra ID, or enrolled in Intune or another MDM (Mobile Device Management) service;
 * the build is older than Windows 10, or an upgraded install older than Windows 10 1607.
 
-`Run-Sysprep.cmd` also stops for a pending restart, a running servicing process (DISM or
+`Run-Sysprep.cmd` also stops for a pending restart (servicing, Windows Update, `pending.xml`
+or a computer rename, from the shared `Toolkit-PendingReboot` check), a running servicing process (DISM or
 TiWorker), less than 5 GB free on the system drive, or BitLocker / device encryption on a
 fixed drive (Sysprep error `0x80310039`). It warns about Windows edition, TPM (Trusted
 Platform Module) version, Secure Boot and the Windows UEFI CA 2023 certificate, extra local

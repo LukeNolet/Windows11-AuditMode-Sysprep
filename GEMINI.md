@@ -32,8 +32,8 @@ console. The files on `main` are the source of truth.
 | `RUN-IMMEDIATELY-NO-INTERNET-AUDIT-MODE-START.cmd` | Run first, offline, in Audit Mode. Sets the temporary Store `AutoDownload = 2` policy after the safety gate passes |
 | `Run-Sysprep.cmd` | Run last. Removes that policy and runs `sysprep.exe` after a typed word |
 | `components\*.ps1` | PowerShell source embedded into both `.cmd` files |
-| `components\shared\*.ps1` | Verbatim copies of shared toolkit components. Never edit here |
-| `doc\Windows11_AuditMode_Sysprep_Guide.pdf` and `public\docs\` | Printable guide (keep both copies the same) |
+| `components\shared\*.ps1` | Verbatim copies of shared toolkit components (including `Toolkit-PendingReboot` for the restart check). Never edit here |
+| `docs\Windows11_AuditMode_Sysprep_Guide.pdf` | Printable guide, the only copy (Vite serves `docs\` as the site root) |
 | `src\` | Web console; it imports the real files with `?raw` |
 
 ## How the code is built

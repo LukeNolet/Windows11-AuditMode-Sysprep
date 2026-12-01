@@ -1,8 +1,9 @@
 # ============================================================================
 # Component : Check-OsAndAuditState
-# Version   : 3.2.0
+# Version   : 3.3.0
 # Requires  : Windows PowerShell 5.1 or PowerShell 7.x, Set-StrictMode 2.0 safe
-# Depends on: components/shared/Toolkit-SafeHelpers.ps1, Toolkit-Log.ps1
+# Depends on: components/shared/Toolkit-SafeHelpers.ps1, Toolkit-Log.ps1,
+#             Toolkit-PendingReboot.ps1 (Get-PendingRebootAndServicingState)
 # Purpose   : Windows 10/11 OS, Audit Mode, AD/Entra/Intune MDM & Servicing checks
 # ============================================================================
 Set-StrictMode -Version 2.0
@@ -159,24 +160,18 @@ function Get-EntraAndMdmEnrollmentState {
 }
 
 function Get-PendingRebootAndServicingState {
-    $pendingCbs = Test-Path -LiteralPath 'HKLM:\SOFTWARE\Microsoft\Windows\CurrentVersion\Component Based Servicing\RebootPending'
-    $pendingWu  = Test-Path -LiteralPath 'HKLM:\SOFTWARE\Microsoft\Windows\CurrentVersion\WindowsUpdate\Auto Update\RebootRequired'
-    $pendingXml = Test-Path -LiteralPath (Join-Path $env:SystemRoot 'WinSxS\pending.xml')
-
-    $pfroRaw = Get-ToolkitRegValue -Path 'HKLM:\SYSTEM\CurrentControlSet\Control\Session Manager' -Name 'PendingFileRenameOperations' -DefaultValue $null
-    $pfroClean = @()
-    if ($null -ne $pfroRaw) {
-        $pfroClean = @($pfroRaw | Where-Object { -not [string]::IsNullOrWhiteSpace([string]$_) })
-    }
-    $hasPfro = ($pfroClean.Count -gt 0)
-
-    $activeLocks = @()
-    foreach ($procName in @('TiWorker', 'TrustedInstaller', 'dism', 'DismHost')) {
-        $found = @(Get-Process -Name $procName -ErrorAction SilentlyContinue)
-        if ($found.Count -gt 0) {
-            $activeLocks += $procName
-        }
-    }
+    # Pending restart and servicing locks come from the shared Get-ToolkitPendingReboot
+    # (components/shared/Toolkit-PendingReboot.ps1): CBS RebootPending / RebootInProgress /
+    # PackagesPending, Windows Update RebootRequired, WinSxS\pending.xml and a pending
+    # computer rename, read from the 64-bit registry view. PendingFileRenameOperations is only
+    # counted (it does not block). Free space on the system drive stays tool-local.
+    $pr = Get-ToolkitPendingReboot
+    $reasons = @($pr.Reasons)
+    $pendingCbs = (@($reasons | Where-Object { [string]$_ -like 'Component Based Servicing*' }).Count -gt 0)
+    $pendingWu  = (@($reasons | Where-Object { [string]$_ -like 'Windows Update*' }).Count -gt 0)
+    $pendingXml = (@($reasons | Where-Object { [string]$_ -like '*pending.xml*' }).Count -gt 0)
+    $hasPfro = ([int]$pr.PendingFileRenameCount -gt 0)
+    $activeLocks = @($pr.ActiveServicing)
 
     # Dynamic SystemDrive free space check (Tier 1 PSDrive -> Tier 2 .NET DriveInfo)
     $sysDrive = Get-SystemDriveRoot
@@ -197,7 +192,8 @@ function Get-PendingRebootAndServicingState {
     }
 
     return [PSCustomObject]@{
-        RebootPending        = ($pendingCbs -or $pendingWu -or $pendingXml)
+        RebootPending        = [bool]$pr.RebootPending
+        PendingReasons       = [string[]]$reasons
         PendingCbs           = $pendingCbs
         PendingWu            = $pendingWu
         PendingXml           = $pendingXml

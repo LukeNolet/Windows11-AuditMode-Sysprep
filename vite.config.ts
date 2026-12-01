@@ -4,6 +4,8 @@ import tailwindcss from '@tailwindcss/vite';
 
 export default defineConfig({
   plugins: [react(), tailwindcss()],
+  // docs/ holds the one copy of the PDF guide; Vite serves it at the site root.
+  publicDir: 'docs',
   resolve: {
     dedupe: ['react', 'react-dom'],
   },
