@@ -15,8 +15,11 @@ BeforeAll {
     $root = Split-Path -Parent $PSScriptRoot
     $comp = Join-Path $root 'components'
     . (Join-Path $comp 'shared/Toolkit-SafeHelpers.ps1')
-    foreach ($f in @('Common-Helpers.ps1', 'Check-OsAndAuditState.ps1', 'Check-AppxParity.ps1',
-                     'Decode-SysprepErrors.ps1', 'Lock-StorePolicy.ps1', 'AuditMode-SysprepReseal.ps1')) {
+    # Same component set and order that Run-Sysprep.cmd embeds, so every function the
+    # Sysprep flow calls exists (Pester can only mock a command that exists).
+    foreach ($f in @('Common-Helpers.ps1', 'Check-OsAndAuditState.ps1', 'Check-AutopilotReadiness.ps1',
+                     'Check-OfflineNetwork.ps1', 'Check-BitLocker.ps1', 'Check-AppxParity.ps1',
+                     'Lock-StorePolicy.ps1', 'Decode-SysprepErrors.ps1', 'AuditMode-SysprepReseal.ps1')) {
         . (Join-Path $comp $f)
     }
     $script:OnWindows = ([Environment]::OSVersion.Platform -eq 'Win32NT')
