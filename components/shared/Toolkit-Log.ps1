@@ -1,4 +1,21 @@
-# Write-ToolkitLog.ps1 - Default UTF-8 No-BOM file logging & Start-Transcript wrapper (v3.1.0)
+# ============================================================================
+# Component : Toolkit-Log
+# Version   : 1.0.0
+# Requires  : Windows PowerShell 5.1 or PowerShell 7.x, Set-StrictMode 2.0 safe
+# Depends on: nothing
+# Purpose   : Default UTF-8 (no BOM) debug log + Start-Transcript, opt-out with
+#             $env:TOOLKIT_NO_LOG = '1' (/NoLog). Log folder candidates, first
+#             writable wins: <PreferredDir>\logs, %PUBLIC%\Documents\<FallbackFolderName>,
+#             %TEMP%\<FallbackFolderName>.
+#               Initialize-ToolkitLog   - create log + start transcript, returns log path
+#               Write-ToolkitLog        - console line (Write-Host, colored) + log line
+#               Write-ToolkitDebugOnly  - log line only
+#               Stop-ToolkitLog         - footer with exit code + Stop-Transcript
+#             Call Stop-ToolkitLog BEFORE Exit-ToolkitAltBuffer so the replayed
+#             output is not written to the transcript a second time.
+# Source    : Write-ToolkitLog.ps1 from the Audit Mode / Sysprep repo, v3.1.0.
+#             The fallback folder name is now a parameter instead of fixed.
+# ============================================================================
 Set-StrictMode -Version 2.0
 
 $script:ToolkitLogPath        = ''
@@ -11,7 +28,9 @@ function Initialize-ToolkitLog {
         [Parameter(Mandatory = $false)]
         [string]$PreferredDir = '',
         [Parameter(Mandatory = $false)]
-        [string]$Prefix = 'AuditSysprep'
+        [string]$Prefix = 'Toolkit',
+        [Parameter(Mandatory = $false)]
+        [string]$FallbackFolderName = 'Toolkit-Logs'
     )
     if ($env:TOOLKIT_NO_LOG -eq '1') {
         $script:ToolkitLogPath = ''
@@ -23,10 +42,10 @@ function Initialize-ToolkitLog {
         $candidates += (Join-Path $PreferredDir 'logs')
     }
     if (-not [string]::IsNullOrWhiteSpace($env:PUBLIC)) {
-        $candidates += (Join-Path $env:PUBLIC 'Documents\Windows-AuditSysprep-Logs')
+        $candidates += (Join-Path (Join-Path $env:PUBLIC 'Documents') $FallbackFolderName)
     }
     if (-not [string]::IsNullOrWhiteSpace($env:TEMP)) {
-        $candidates += (Join-Path $env:TEMP 'Windows-AuditSysprep-Logs')
+        $candidates += (Join-Path $env:TEMP $FallbackFolderName)
     }
 
     $logDir = ''

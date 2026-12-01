@@ -1,4 +1,10 @@
-# Check-AppxParity.ps1 - Build-aware Store AppX provisioning parity check (0x80073cf2 / KB2769827) (v3.1.0)
+# ============================================================================
+# Component : Check-AppxParity
+# Version   : 3.2.0
+# Requires  : Windows PowerShell 5.1 or PowerShell 7.x, Set-StrictMode 2.0 safe
+# Depends on: components/shared/Toolkit-SafeHelpers.ps1, Toolkit-Log.ps1
+# Purpose   : Build-aware Store AppX provisioning parity check (0x80073cf2 / KB2769827)
+# ============================================================================
 Set-StrictMode -Version 2.0
 
 function Get-AppxProvisioningState {
@@ -8,7 +14,7 @@ function Get-AppxProvisioningState {
     )
 
     if ($BuildNumber -le 0) {
-        $bStr = [string](Get-RegVal -Path 'HKLM:\SOFTWARE\Microsoft\Windows NT\CurrentVersion' -Name 'CurrentBuildNumber' -DefaultValue '0')
+        $bStr = [string](Get-ToolkitRegValue -Path 'HKLM:\SOFTWARE\Microsoft\Windows NT\CurrentVersion' -Name 'CurrentBuildNumber' -DefaultValue '0')
         [void][int]::TryParse($bStr, [ref]$BuildNumber)
     }
 
@@ -34,8 +40,8 @@ function Get-AppxProvisioningState {
             $provPkgs = @(Get-AppxProvisionedPackage -Online -ErrorAction Stop)
             $provQueryOk = $true
             foreach ($pp in $provPkgs) {
-                $dn  = [string](Get-SafeProperty -InputObject $pp -PropertyName 'DisplayName' -DefaultValue '')
-                $ver = [string](Get-SafeProperty -InputObject $pp -PropertyName 'Version' -DefaultValue '0.0.0.0')
+                $dn  = [string](Get-ToolkitSafeProperty -InputObject $pp -PropertyName 'DisplayName' -DefaultValue '')
+                $ver = [string](Get-ToolkitSafeProperty -InputObject $pp -PropertyName 'Version' -DefaultValue '0.0.0.0')
                 if ([string]::IsNullOrWhiteSpace($dn)) { continue }
                 $key = $dn.ToLowerInvariant()
                 if (-not $provMap.ContainsKey($key)) {
@@ -58,20 +64,20 @@ function Get-AppxProvisioningState {
                 $userPkgs = @(Get-AppxPackage -AllUsers -ErrorAction Stop)
                 $userQueryOk = $true
                 foreach ($up in $userPkgs) {
-                    $isFw   = [bool](Get-SafeProperty -InputObject $up -PropertyName 'IsFramework' -DefaultValue $false)
-                    $isRes  = [bool](Get-SafeProperty -InputObject $up -PropertyName 'IsResourcePackage' -DefaultValue $false)
-                    $nonRem = [bool](Get-SafeProperty -InputObject $up -PropertyName 'NonRemovable' -DefaultValue $false)
+                    $isFw   = [bool](Get-ToolkitSafeProperty -InputObject $up -PropertyName 'IsFramework' -DefaultValue $false)
+                    $isRes  = [bool](Get-ToolkitSafeProperty -InputObject $up -PropertyName 'IsResourcePackage' -DefaultValue $false)
+                    $nonRem = [bool](Get-ToolkitSafeProperty -InputObject $up -PropertyName 'NonRemovable' -DefaultValue $false)
                     if ($isFw -or $isRes -or $nonRem) { continue }
 
-                    $sig = [string](Get-SafeProperty -InputObject $up -PropertyName 'SignatureKind' -DefaultValue '')
+                    $sig = [string](Get-ToolkitSafeProperty -InputObject $up -PropertyName 'SignatureKind' -DefaultValue '')
                     if ($sig -notin @('Store', 'Developer', 'Enterprise')) { continue }
 
                     # Verify installed (including Installed(pending removal) which still triggers 0x80073cf2)
-                    $pui = @(Get-SafeProperty -InputObject $up -PropertyName 'PackageUserInformation' -DefaultValue @())
+                    $pui = @(Get-ToolkitSafeProperty -InputObject $up -PropertyName 'PackageUserInformation' -DefaultValue @())
                     $isInstalled = $false
                     foreach ($entry in $pui) {
                         $eStr = [string]$entry
-                        $iState = [string](Get-SafeProperty -InputObject $entry -PropertyName 'InstallState' -DefaultValue '')
+                        $iState = [string](Get-ToolkitSafeProperty -InputObject $entry -PropertyName 'InstallState' -DefaultValue '')
                         if (($iState -match '^Installed') -or ($eStr -match '\[Installed')) {
                             $isInstalled = $true
                             break
@@ -79,9 +85,9 @@ function Get-AppxProvisioningState {
                     }
                     if (-not $isInstalled) { continue }
 
-                    $name = [string](Get-SafeProperty -InputObject $up -PropertyName 'Name' -DefaultValue '')
-                    $full = [string](Get-SafeProperty -InputObject $up -PropertyName 'PackageFullName' -DefaultValue '')
-                    $ver  = [string](Get-SafeProperty -InputObject $up -PropertyName 'Version' -DefaultValue '0.0.0.0')
+                    $name = [string](Get-ToolkitSafeProperty -InputObject $up -PropertyName 'Name' -DefaultValue '')
+                    $full = [string](Get-ToolkitSafeProperty -InputObject $up -PropertyName 'PackageFullName' -DefaultValue '')
+                    $ver  = [string](Get-ToolkitSafeProperty -InputObject $up -PropertyName 'Version' -DefaultValue '0.0.0.0')
                     if ([string]::IsNullOrWhiteSpace($name) -or [string]::IsNullOrWhiteSpace($full)) { continue }
 
                     $remCmd = if ($supportsAllUsers) {

@@ -1,4 +1,10 @@
-# Check-OsAndAuditState.ps1 - Windows 10/11 OS, Audit Mode, AD/Entra/Intune MDM & Servicing checks (v3.1.0)
+# ============================================================================
+# Component : Check-OsAndAuditState
+# Version   : 3.2.0
+# Requires  : Windows PowerShell 5.1 or PowerShell 7.x, Set-StrictMode 2.0 safe
+# Depends on: components/shared/Toolkit-SafeHelpers.ps1, Toolkit-Log.ps1
+# Purpose   : Windows 10/11 OS, Audit Mode, AD/Entra/Intune MDM & Servicing checks
+# ============================================================================
 Set-StrictMode -Version 2.0
 
 function Get-OsAndAuditState {
@@ -9,51 +15,51 @@ function Get-OsAndAuditState {
 
     try {
         $os = Get-CimInstance -ClassName Win32_OperatingSystem -ErrorAction Stop | Select-Object -First 1
-        $caption  = [string](Get-SafeProperty -InputObject $os -PropertyName 'Caption' -DefaultValue '')
-        $buildStr = [string](Get-SafeProperty -InputObject $os -PropertyName 'BuildNumber' -DefaultValue '')
-        $osArch   = [string](Get-SafeProperty -InputObject $os -PropertyName 'OSArchitecture' -DefaultValue '')
+        $caption  = [string](Get-ToolkitSafeProperty -InputObject $os -PropertyName 'Caption' -DefaultValue '')
+        $buildStr = [string](Get-ToolkitSafeProperty -InputObject $os -PropertyName 'BuildNumber' -DefaultValue '')
+        $osArch   = [string](Get-ToolkitSafeProperty -InputObject $os -PropertyName 'OSArchitecture' -DefaultValue '')
         if (-not [string]::IsNullOrWhiteSpace($osArch)) { $arch = $osArch }
     } catch {}
 
     if ([string]::IsNullOrWhiteSpace($caption)) {
-        $caption = [string](Get-RegVal -Path $cvPath -Name 'ProductName' -DefaultValue 'Windows')
+        $caption = [string](Get-ToolkitRegValue -Path $cvPath -Name 'ProductName' -DefaultValue 'Windows')
     }
     if ([string]::IsNullOrWhiteSpace($buildStr)) {
-        $buildStr = [string](Get-RegVal -Path $cvPath -Name 'CurrentBuildNumber' -DefaultValue '')
+        $buildStr = [string](Get-ToolkitRegValue -Path $cvPath -Name 'CurrentBuildNumber' -DefaultValue '')
     }
     $buildNum = 0
     if (-not [int]::TryParse($buildStr, [ref]$buildNum)) {
         try { $buildNum = [int][System.Environment]::OSVersion.Version.Build } catch { $buildNum = 0 }
     }
 
-    $displayVersion = [string](Get-RegVal -Path $cvPath -Name 'DisplayVersion' -DefaultValue '')
+    $displayVersion = [string](Get-ToolkitRegValue -Path $cvPath -Name 'DisplayVersion' -DefaultValue '')
     if ([string]::IsNullOrWhiteSpace($displayVersion)) {
-        $displayVersion = [string](Get-RegVal -Path $cvPath -Name 'ReleaseId' -DefaultValue '')
+        $displayVersion = [string](Get-ToolkitRegValue -Path $cvPath -Name 'ReleaseId' -DefaultValue '')
     }
     if ([string]::IsNullOrWhiteSpace($displayVersion)) {
         $displayVersion = ('Build ' + $buildNum)
     }
 
-    $editionId = [string](Get-RegVal -Path $cvPath -Name 'EditionID' -DefaultValue 'Unknown')
+    $editionId = [string](Get-ToolkitRegValue -Path $cvPath -Name 'EditionID' -DefaultValue 'Unknown')
     $osFamily  = if ($buildNum -ge 22000) { 'Windows 11' } elseif ($buildNum -ge 10240) { 'Windows 10' } else { 'Unsupported Windows' }
 
     # Domain join check with registry fallback
     $partOfDomain = $false
     try {
         $cs = Get-CimInstance -ClassName Win32_ComputerSystem -ErrorAction Stop | Select-Object -First 1
-        $partOfDomain = [bool](Get-SafeProperty -InputObject $cs -PropertyName 'PartOfDomain' -DefaultValue $false)
+        $partOfDomain = [bool](Get-ToolkitSafeProperty -InputObject $cs -PropertyName 'PartOfDomain' -DefaultValue $false)
     } catch {
-        $gpDomain = [string](Get-RegVal -Path 'HKLM:\SOFTWARE\Microsoft\Windows\CurrentVersion\Group Policy\History' -Name 'MachineDomain' -DefaultValue '')
+        $gpDomain = [string](Get-ToolkitRegValue -Path 'HKLM:\SOFTWARE\Microsoft\Windows\CurrentVersion\Group Policy\History' -Name 'MachineDomain' -DefaultValue '')
         if (-not [string]::IsNullOrWhiteSpace($gpDomain)) { $partOfDomain = $true }
     }
 
-    $imageState   = [string](Get-RegVal -Path 'HKLM:\SOFTWARE\Microsoft\Windows\CurrentVersion\Setup\State' -Name 'ImageState' -DefaultValue 'UNKNOWN')
-    $auditBootRaw = Get-RegVal -Path 'HKLM:\SYSTEM\Setup\Status' -Name 'AuditBoot' -DefaultValue 0
+    $imageState   = [string](Get-ToolkitRegValue -Path 'HKLM:\SOFTWARE\Microsoft\Windows\CurrentVersion\Setup\State' -Name 'ImageState' -DefaultValue 'UNKNOWN')
+    $auditBootRaw = Get-ToolkitRegValue -Path 'HKLM:\SYSTEM\Setup\Status' -Name 'AuditBoot' -DefaultValue 0
     $auditBoot    = 0
     [void][int]::TryParse([string]$auditBootRaw, [ref]$auditBoot)
 
-    $genRaw   = Get-RegVal -Path 'HKLM:\SYSTEM\Setup\Status\SysprepStatus' -Name 'GeneralizationState' -DefaultValue -1
-    $cleanRaw = Get-RegVal -Path 'HKLM:\SYSTEM\Setup\Status\SysprepStatus' -Name 'CleanupState' -DefaultValue -1
+    $genRaw   = Get-ToolkitRegValue -Path 'HKLM:\SYSTEM\Setup\Status\SysprepStatus' -Name 'GeneralizationState' -DefaultValue -1
+    $cleanRaw = Get-ToolkitRegValue -Path 'HKLM:\SYSTEM\Setup\Status\SysprepStatus' -Name 'CleanupState' -DefaultValue -1
     $genState = -1
     $cleanState = -1
     [void][int]::TryParse([string]$genRaw, [ref]$genState)
@@ -128,11 +134,11 @@ function Get-EntraAndMdmEnrollmentState {
         foreach ($ek in $enrKeys) {
             try {
                 $props = Get-ItemProperty -LiteralPath $ek.PSPath -ErrorAction SilentlyContinue
-                $state = Get-SafeProperty -InputObject $props -PropertyName 'EnrollmentState' -DefaultValue 0
-                $upn   = [string](Get-SafeProperty -InputObject $props -PropertyName 'UPN' -DefaultValue '')
-                $prov  = [string](Get-SafeProperty -InputObject $props -PropertyName 'ProviderID' -DefaultValue '')
-                $disc  = [string](Get-SafeProperty -InputObject $props -PropertyName 'DiscoveryServiceFullURL' -DefaultValue '')
-                $type  = Get-SafeProperty -InputObject $props -PropertyName 'EnrollmentType' -DefaultValue -1
+                $state = Get-ToolkitSafeProperty -InputObject $props -PropertyName 'EnrollmentState' -DefaultValue 0
+                $upn   = [string](Get-ToolkitSafeProperty -InputObject $props -PropertyName 'UPN' -DefaultValue '')
+                $prov  = [string](Get-ToolkitSafeProperty -InputObject $props -PropertyName 'ProviderID' -DefaultValue '')
+                $disc  = [string](Get-ToolkitSafeProperty -InputObject $props -PropertyName 'DiscoveryServiceFullURL' -DefaultValue '')
+                $type  = Get-ToolkitSafeProperty -InputObject $props -PropertyName 'EnrollmentType' -DefaultValue -1
                 $hasIdentity = (-not [string]::IsNullOrWhiteSpace($upn)) -or (-not [string]::IsNullOrWhiteSpace($prov)) -or (-not [string]::IsNullOrWhiteSpace($disc))
                 if (([int]$state -eq 1) -and $hasIdentity -and ([int]$type -in @(0, 6, 13, 18, 22, 23, 24, 26, 27))) {
                     $mdmEnrolled = $true
@@ -157,7 +163,7 @@ function Get-PendingRebootAndServicingState {
     $pendingWu  = Test-Path -LiteralPath 'HKLM:\SOFTWARE\Microsoft\Windows\CurrentVersion\WindowsUpdate\Auto Update\RebootRequired'
     $pendingXml = Test-Path -LiteralPath (Join-Path $env:SystemRoot 'WinSxS\pending.xml')
 
-    $pfroRaw = Get-RegVal -Path 'HKLM:\SYSTEM\CurrentControlSet\Control\Session Manager' -Name 'PendingFileRenameOperations' -DefaultValue $null
+    $pfroRaw = Get-ToolkitRegValue -Path 'HKLM:\SYSTEM\CurrentControlSet\Control\Session Manager' -Name 'PendingFileRenameOperations' -DefaultValue $null
     $pfroClean = @()
     if ($null -ne $pfroRaw) {
         $pfroClean = @($pfroRaw | Where-Object { -not [string]::IsNullOrWhiteSpace([string]$_) })
@@ -178,7 +184,7 @@ function Get-PendingRebootAndServicingState {
     $freeGb = -1.0
     try {
         $psd = Get-PSDrive -Name $driveLetter -PSProvider FileSystem -ErrorAction Stop
-        $freeBytes = Get-SafeProperty -InputObject $psd -PropertyName 'Free' -DefaultValue $null
+        $freeBytes = Get-ToolkitSafeProperty -InputObject $psd -PropertyName 'Free' -DefaultValue $null
         if ($null -ne $freeBytes) {
             $freeGb = [Math]::Round(([double]$freeBytes / 1GB), 2)
         }
