@@ -7,6 +7,19 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+### Added
+- `tools/check-shared-drift.mjs` from Powershell-sub-components 1.3.4, run by the
+  updated `verify-toolkit.yml`: CI checks out the shared repository and fails if any
+  shared component, the launcher block, a check script, the workflow or
+  `.gitattributes` differs from it.
+
+### Changed
+- `.gitattributes` replaced with the shared copy (adds the language-bar comment).
+
+### Fixed
+- `tools/sync-components.mjs` had lost its "Source of truth" header lines compared with
+  the shared repository; copied again unchanged.
+
 ## [3.3.0] - 2026-12-01
 
 ### Changed
