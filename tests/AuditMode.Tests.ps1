@@ -106,7 +106,7 @@ Describe 'Invoke-AppxInventoryInWindowsPowerShell' {
         Mock Invoke-ToolkitNativeCommand {
             [pscustomobject]@{ ExitCode = 0; Output = @('TKJSON:[{"Name":"A","PackageFullName":"A_1","Version":"1.0","IsFramework":false,"IsResourcePackage":false,"NonRemovable":false,"SignatureKind":"Store","Installed":true},{"Name":"B","PackageFullName":"B_1","Version":"2.0","IsFramework":false,"IsResourcePackage":false,"NonRemovable":false,"SignatureKind":"Store","Installed":false}]') }
         }
-        $r = @(Invoke-AppxInventoryInWindowsPowerShell)
+        $r = Invoke-AppxInventoryInWindowsPowerShell
         $r.Count | Should -Be 2
         $r[0].Name | Should -Be 'A'
         $r[0].Installed | Should -BeTrue
@@ -116,7 +116,9 @@ Describe 'Invoke-AppxInventoryInWindowsPowerShell' {
         Mock Invoke-ToolkitNativeCommand {
             [pscustomobject]@{ ExitCode = 0; Output = @('TKJSON:{"Name":"A","PackageFullName":"A_1","Version":"1.0","IsFramework":false,"IsResourcePackage":false,"NonRemovable":false,"SignatureKind":"Store","Installed":true}') }
         }
-        @(Invoke-AppxInventoryInWindowsPowerShell).Count | Should -Be 1
+        $r = Invoke-AppxInventoryInWindowsPowerShell
+        @($r).Count | Should -Be 1
+        $r[0].Name | Should -Be 'A'
     }
     It 'returns an empty list, not $null, when there are no packages' {
         Mock Invoke-ToolkitNativeCommand { [pscustomobject]@{ ExitCode = 0; Output = @('TKJSON:[]') } }
