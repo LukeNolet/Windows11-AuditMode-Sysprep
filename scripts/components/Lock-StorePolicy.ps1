@@ -1,4 +1,4 @@
-# Lock-StorePolicy.ps1 - Temporary Store AutoDownload=2 lock & zero-tattoo cleanup for Intune (v3.1.0)
+# Lock-StorePolicy.ps1 - Temporary Store AutoDownload=2 lock & zero-tattoo cleanup for Intune (v3.1.1)
 Set-StrictMode -Version 2.0
 
 $script:StorePolicyKey = 'HKLM:\SOFTWARE\Policies\Microsoft\WindowsStore'
@@ -14,6 +14,17 @@ function Set-StoreAutoDownloadLock {
     } catch {
         return $false
     }
+}
+
+function Write-StoreLockReminder {
+    # Warn when the temporary lock is still set and this run will not remove it
+    # (blocked, cancelled or /NonInteractive). Otherwise the deployed PC would keep
+    # Microsoft Store automatic app updates disabled.
+    $current = Get-RegVal -Path $script:StorePolicyKey -Name 'AutoDownload' -DefaultValue $null
+    if ($null -eq $current) { return }
+    Write-ToolkitLog ('[REMINDER] Store AutoDownload=' + $current + ' is still set under HKLM\SOFTWARE\Policies\Microsoft\WindowsStore.') 'Yellow'
+    Write-ToolkitLog '           Run-Sysprep.cmd removes it automatically when it launches sysprep.exe. If you seal any other way,' 'Yellow'
+    Write-ToolkitLog '           delete that value first or the deployed PC keeps Store automatic app updates turned off.' 'Yellow'
 }
 
 function Remove-StoreAutoDownloadLock {

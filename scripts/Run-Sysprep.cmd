@@ -3,13 +3,13 @@ setlocal EnableExtensions DisableDelayedExpansion
 :: ============================================================================
 :: Windows 10/11 Sysprep Reseal Tool
 :: File    : Run-Sysprep.cmd
-:: Version : 3.1.0
+:: Version : 3.1.1
 :: Runtime : PowerShell 7.x auto-detect, Windows PowerShell 5.1 fallback (/ForcePS5)
 :: Help    : Run-Sysprep.cmd /?
 :: ============================================================================
 :: ---- TOOL CONFIG (read by the shared launcher block below) ---------------
 set "TOOL_NAME=Windows 10/11 Sysprep Reseal Tool"
-set "TOOL_VERSION=3.1.0"
+set "TOOL_VERSION=3.1.1"
 set "TOOL_TITLE=Windows 10/11 Sysprep Reseal Tool"
 set "TOOL_ADMIN_REASON=Administrator privileges are required to validate Sysprep readiness,"
 set "TOOL_ADMIN_REASON2=check BitLocker/Appx blockers, and execute sysprep.exe."
@@ -261,6 +261,7 @@ $CompDir    = Join-Path $ScriptDir 'components'
 foreach ($cFile in @(
     'Common-Helpers.ps1',
     'Write-ToolkitLog.ps1',
+    'Toolkit-ScrollbackReplay.ps1',
     'Repair-ConsoleProgress.ps1',
     'Check-OsAndAuditState.ps1',
     'Check-AutopilotReadiness.ps1',
@@ -286,7 +287,7 @@ try {
     $env:LOG_FILE = Initialize-ToolkitLog -PreferredDir $ScriptDir -Prefix 'RunSysprep'
 
     Write-ToolkitLog '============================================================================' 'Cyan'
-    Write-ToolkitLog '  Windows 10 & 11 Sysprep & Autopilot Pre-Provisioning Reseal Tool (v3.1.0)' 'Cyan'
+    Write-ToolkitLog '  Windows 10 & 11 Sysprep & Autopilot Pre-Provisioning Reseal Tool (v3.1.1)' 'Cyan'
     Write-ToolkitLog '  (Verified Against Microsoft Learn Autopilot, Intune & Sysprep Docs)' 'DarkCyan'
     Write-ToolkitLog '============================================================================' 'Cyan'
 
@@ -450,9 +451,11 @@ try {
         Set-RepairTaskbarProgress -State 2 -Percent 100
         Write-ToolkitLog '' 'White'
         Write-ToolkitLog ('[ABORTED] ' + $hardBlockers + ' hard blocker(s) detected. Resolve them before running Sysprep.') 'Red'
+        Write-StoreLockReminder
         $exitCode = 2
     } elseif ($env:TOOLKIT_NONINTERACTIVE -eq '1') {
         Write-ToolkitLog '[INFO] Non-interactive mode: all hard pre-flight checks passed; skipping interactive sysprep.exe launch.' 'Cyan'
+        Write-StoreLockReminder
         Set-RepairTaskbarProgress -State 1 -Percent 100
         $exitCode = 0
     } else {
@@ -495,14 +498,29 @@ try {
             }
             if ($genBlocks -gt 0) {
                 Set-RepairTaskbarProgress -State 2 -Percent 100
+                Write-StoreLockReminder
                 $exitCode = 2
             } else {
-                $sysprepArgs  = '/generalize /oobe /shutdown'
-                $modeLabel    = 'Generalize + OOBE (/generalize /oobe /shutdown)'
-                $isGeneralize = $true
+                # /generalize cannot be undone: require a typed confirmation, not a single keypress
+                Write-Host ''
+                Write-ToolkitLog '[CONFIRM] Mode [2] removes the machine SID and all device instances, clears the update cache,' 'Yellow'
+                Write-ToolkitLog '          %TEMP%, %WINDIR%\Temp and old Panther logs, then generalizes and shuts down. This cannot be undone.' 'Yellow'
+                $confirmRaw = Read-Host 'Type GENERALIZE to continue (anything else cancels)'
+                $confirmTxt = if ($null -eq $confirmRaw) { '' } else { ([string]$confirmRaw).Trim() }
+                Write-ToolkitDebugOnly ('Mode [2] confirmation entered: ' + $confirmTxt)
+                if ($confirmTxt -ceq 'GENERALIZE') {
+                    $sysprepArgs  = '/generalize /oobe /shutdown'
+                    $modeLabel    = 'Generalize + OOBE (/generalize /oobe /shutdown)'
+                    $isGeneralize = $true
+                } else {
+                    Write-ToolkitLog '[INFO] Mode [2] cancelled at confirmation. No changes were made.' 'Yellow'
+                    Write-StoreLockReminder
+                    $exitCode = 0
+                }
             }
         } else {
             Write-ToolkitLog '[INFO] Sysprep launch cancelled by operator.' 'Yellow'
+            Write-StoreLockReminder
             $exitCode = 0
         }
 
@@ -533,7 +551,7 @@ try {
             Clear-Ps7AppxProxyTemp
             if ($isGeneralize) {
                 Write-ToolkitLog '[INFO] Running pre-generalize cleanup (update cache, temp, old Panther logs)...' 'Cyan'
-                Invoke-PreGeneralizeCleanup -ScriptDir $ScriptDir
+                Invoke-PreGeneralizeCleanup -ScriptDir $ScriptDir -ProtectedPaths @($env:LOG_FILE, $script:ToolkitTranscriptPath, $env:TOOLKIT_REPLAY_FILE, $env:TOOLKIT_PAUSED_FLAG)
             }
 
             # Step D: Launch sysprep.exe synchronously and validate BOTH exit code AND Panther setuperr.log
@@ -581,25 +599,17 @@ try {
     Clear-Ps7AppxProxyTemp
     Stop-ToolkitLog -ExitCode $exitCode
     if ($skipExitPause) {
-        # Release console immediately so Windows shuts down cleanly without "This app is preventing shutdown"
+        # Sysprep is shutting the PC down: restore the console without a replay and release it
+        # immediately so Windows shuts down cleanly without "This app is preventing shutdown".
+        Exit-RepairSessionGuards -ActivityPrefix 'Sysprep' -NoReplay
         if (-not [string]::IsNullOrEmpty($env:TOOLKIT_PAUSED_FLAG)) { try { [System.IO.File]::WriteAllText($env:TOOLKIT_PAUSED_FLAG, '1') } catch {} }
-    } elseif ($env:TOOLKIT_NONINTERACTIVE -ne '1') {
-        Write-Host ''
-        Write-Host '============================================================================' -ForegroundColor DarkGray
-        Write-Host 'Press ENTER to close this window...' -ForegroundColor White -NoNewline
-        try {
-            Start-Sleep -Milliseconds 250
-            while ([Console]::KeyAvailable) { [void][Console]::ReadKey($true) }
-            while ($true) {
-                $k = [Console]::ReadKey($true)
-                if ($k.Key -eq [ConsoleKey]::Enter -or $k.Key -eq [ConsoleKey]::Escape) { break }
-            }
-            Write-Host ''
-        } catch {
-            Read-Host '' | Out-Null
+    } else {
+        # Leave the No-Scroll buffer and replay the session output BEFORE the close prompt,
+        # so the operator can scroll back and copy text while the window waits.
+        Exit-RepairSessionGuards -ActivityPrefix 'Sysprep'
+        if ($env:TOOLKIT_NONINTERACTIVE -ne '1') {
+            Wait-ToolkitExitKey -PausedFlagPath $env:TOOLKIT_PAUSED_FLAG
         }
-        if (-not [string]::IsNullOrEmpty($env:TOOLKIT_PAUSED_FLAG)) { try { [System.IO.File]::WriteAllText($env:TOOLKIT_PAUSED_FLAG, '1') } catch {} }
     }
-    Exit-RepairSessionGuards -ActivityPrefix 'Sysprep'
 }
 return
