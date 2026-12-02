@@ -53,6 +53,9 @@ Store app updates turned off.
 
 ## Dependency check before step 1
 
+<details>
+<summary>Dependency check before step 1 (click to expand)</summary>
+
 Both scripts first check that this PC can run them (shared `Toolkit-DependencyCheck`)
 and print one line per problem with an `Action:` line. Nothing is changed before this
 check passes.
@@ -70,6 +73,8 @@ check passes.
 
 One pair of scripts covers every supported Windows version, so there is no separate
 compatibility edition.
+
+</details>
 
 ## What each script does, step by step
 
@@ -132,6 +137,9 @@ lock is not put back, so a sealed PC is never delivered with Store updates turne
 
 ### The Store policy and the helper key
 
+<details>
+<summary>The Store policy and the helper key (click to expand)</summary>
+
 The Start script records what `AutoDownload` was before it changed it, in
 `HKLM\SOFTWARE\AuditModeSysprepToolkit`, value `PreviousStoreAutoDownload` (`-1` means
 there was no value). `Run-Sysprep.cmd` uses it to put an earlier value (for example one
@@ -141,7 +149,12 @@ removing the lock (blocked, cancelled or `/NonInteractive`), a `[REMINDER]` line
 
 ---
 
+</details>
+
 ## Safety checks
+
+<details>
+<summary>Safety checks (click to expand)</summary>
 
 Both scripts stop with exit code `2`, before changing anything, when:
 
@@ -159,7 +172,12 @@ accounts, leftover policies, battery power and network state.
 
 ---
 
+</details>
+
 ## Exit codes
+
+<details>
+<summary>Exit codes (click to expand)</summary>
 
 | Code | Meaning |
 | :--- | :--- |
@@ -185,7 +203,12 @@ Ctrl+C followed by "Terminate batch job (Y/N)? Y" can leave behind.
 
 ---
 
+</details>
+
 ## Switches, logs, running indicator and memory
+
+<details>
+<summary>Switches, logs, running indicator and memory (click to expand)</summary>
 
 | Switch | Effect |
 | :--- | :--- |
@@ -208,7 +231,12 @@ Ctrl+C followed by "Terminate batch job (Y/N)? Y" can leave behind.
 
 ---
 
+</details>
+
 ## Supported Windows versions
+
+<details>
+<summary>Supported Windows versions (click to expand)</summary>
 
 Windows 10 1507 to 22H2 (including LTSB/LTSC) and Windows 11 21H2 and later, x64, x86
 (Windows 10) and ARM64. Pro, Pro for Workstations, Enterprise, Education and IoT Enterprise
@@ -217,7 +245,12 @@ Pro or higher. Older builds use registry and per-user fallbacks where newer cmdl
 
 ---
 
+</details>
+
 ## For developers
+
+<details>
+<summary>For developers (click to expand)</summary>
 
 | Path | What it is |
 | :--- | :--- |
@@ -242,7 +275,12 @@ Pro or higher. Older builds use registry and per-user fallbacks where newer cmdl
 
 ---
 
+</details>
+
 ## Sources
+
+<details>
+<summary>Sources (click to expand)</summary>
 
 - [Install PowerShell 7 on Windows](https://learn.microsoft.com/en-us/powershell/scripting/install/installing-powershell-on-windows) - Microsoft Learn: PowerShell 7 installs side by side with Windows PowerShell 5.1, x64 and Arm64 packages only, and the winget and MSI commands the dependency check shows.
 - [PowerShell Support Lifecycle](https://learn.microsoft.com/en-us/powershell/scripting/install/powershell-support-lifecycle) - Microsoft Learn: which PowerShell 7 releases are still supported, used for the dependency check's PowerShell 7 advice.
@@ -264,6 +302,8 @@ Pro or higher. Older builds use registry and per-user fallbacks where newer cmdl
 - [Windows 11 release information](https://learn.microsoft.com/en-us/windows/release-health/windows11-release-information) - Microsoft Learn: Windows 11 builds.
 - [Windows 10 release information](https://learn.microsoft.com/en-us/windows/release-health/release-information) - Microsoft Learn: Windows 10 builds.
 - [Windows Secure Boot key creation and management guidance](https://learn.microsoft.com/en-us/windows-hardware/manufacture/desktop/windows-secure-boot-key-creation-and-management-guidance) - Microsoft Learn: Windows UEFI CA 2023.
+
+</details>
 
 ## License
 
