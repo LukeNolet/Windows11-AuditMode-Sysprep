@@ -32,7 +32,7 @@ function Get-AmFixedVolumeBitLockerState {
                 }
                 $allDecrypted = ($encryptedVolumes.Count -eq 0)
             }
-        } catch {}
+        } catch { if (Get-Command Write-ToolkitDebugOnly -ErrorAction Ignore) { Write-ToolkitDebugOnly ('[DEBUG] Get-AmFixedVolumeBitLockerState: ' + $_.Exception.Message) } }
     }
 
     # Tier 2: Locale-independent CIM Win32_EncryptableVolume (VolumeType 0=OS, 1=FixedData; empty-array guarded)
@@ -45,7 +45,7 @@ function Get-AmFixedVolumeBitLockerState {
                     $dl = [string](Get-ToolkitSafeProperty -InputObject $d -PropertyName 'DeviceID' -DefaultValue '')
                     if (-not [string]::IsNullOrWhiteSpace($dl)) { $fixedLetters += $dl.ToUpperInvariant() }
                 }
-            } catch {}
+            } catch { if (Get-Command Write-ToolkitDebugOnly -ErrorAction Ignore) { Write-ToolkitDebugOnly ('[DEBUG] Get-AmFixedVolumeBitLockerState: ' + $_.Exception.Message) } }
 
             $encVols = @(Get-CimInstance -Namespace 'root\CIMV2\Security\MicrosoftVolumeEncryption' -ClassName 'Win32_EncryptableVolume' -ErrorAction Stop | Where-Object {
                 $vt = Get-ToolkitSafeProperty -InputObject $_ -PropertyName 'VolumeType' -DefaultValue $null
@@ -82,7 +82,7 @@ function Get-AmFixedVolumeBitLockerState {
                 }
                 $allDecrypted = ($encryptedVolumes.Count -eq 0)
             }
-        } catch {}
+        } catch { if (Get-Command Write-ToolkitDebugOnly -ErrorAction Ignore) { Write-ToolkitDebugOnly ('[DEBUG] Get-AmFixedVolumeBitLockerState: ' + $_.Exception.Message) } }
     }
 
     # Tier 3: manage-bde.exe scoped per fixed disk (DriveType = 3) with exit-code verification
@@ -96,7 +96,7 @@ function Get-AmFixedVolumeBitLockerState {
                     $dl = [string](Get-ToolkitSafeProperty -InputObject $d -PropertyName 'DeviceID' -DefaultValue '')
                     if (-not [string]::IsNullOrWhiteSpace($dl)) { $fixedDrives += $dl }
                 }
-            } catch {}
+            } catch { if (Get-Command Write-ToolkitDebugOnly -ErrorAction Ignore) { Write-ToolkitDebugOnly ('[DEBUG] Get-AmFixedVolumeBitLockerState: ' + $_.Exception.Message) } }
             if ($fixedDrives.Count -eq 0) { $fixedDrives = @(Get-AmSystemDriveRoot) }
 
             $tierUsed = 'Tier3-manage-bde'

@@ -58,7 +58,7 @@ function Test-AmOfflineNetworkState {
             $activeAdapters = @($t1Active)
             $routedAdapters = @($t1Routed)
             $tierUsed = 'Tier1-NetAdapter-NetRoute'
-        } catch {}
+        } catch { if (Get-Command Write-ToolkitDebugOnly -ErrorAction Ignore) { Write-ToolkitDebugOnly ('[DEBUG] Test-AmOfflineNetworkState: ' + $_.Exception.Message) } }
     }
 
     # Tier 2: CIM Win32_NetworkAdapterConfiguration fallback
@@ -76,7 +76,7 @@ function Test-AmOfflineNetworkState {
                 }
             }
             $tierUsed = 'Tier2-CIM-NetworkAdapterConfig'
-        } catch {}
+        } catch { if (Get-Command Write-ToolkitDebugOnly -ErrorAction Ignore) { Write-ToolkitDebugOnly ('[DEBUG] Test-AmOfflineNetworkState: ' + $_.Exception.Message) } }
     }
 
     # Tier 3: .NET NetworkInterface fallback
@@ -99,7 +99,7 @@ function Test-AmOfflineNetworkState {
                 }
             }
             $tierUsed = 'Tier3-DotNet-NetworkInterface'
-        } catch {}
+        } catch { if (Get-Command Write-ToolkitDebugOnly -ErrorAction Ignore) { Write-ToolkitDebugOnly ('[DEBUG] Test-AmOfflineNetworkState: ' + $_.Exception.Message) } }
     }
 
     return [PSCustomObject]@{

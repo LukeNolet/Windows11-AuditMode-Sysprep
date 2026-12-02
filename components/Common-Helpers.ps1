@@ -35,7 +35,7 @@ function Test-AmIsLocalSystemContext {
         if ($null -ne $id -and $null -ne $id.User) {
             return ($id.User.Value -eq 'S-1-5-18')
         }
-    } catch {}
+    } catch { if (Get-Command Write-ToolkitDebugOnly -ErrorAction Ignore) { Write-ToolkitDebugOnly ('[DEBUG] Test-AmIsLocalSystemContext: ' + $_.Exception.Message) } }
     return ($env:USERNAME -eq 'SYSTEM')
 }
 
@@ -66,13 +66,13 @@ function Clear-AmPs7AppxProxyTemp {
         if ($sessions.Count -gt 0) {
             $sessions | Remove-PSSession -ErrorAction SilentlyContinue
         }
-    } catch {}
+    } catch { if (Get-Command Write-ToolkitDebugOnly -ErrorAction Ignore) { Write-ToolkitDebugOnly ('[DEBUG] Clear-AmPs7AppxProxyTemp: ' + $_.Exception.Message) } }
     try {
         if (-not [string]::IsNullOrWhiteSpace($env:TEMP) -and (Test-Path -LiteralPath $env:TEMP)) {
             $proxies = @(Get-ChildItem -LiteralPath $env:TEMP -Filter 'remoteIpMoProxy_*' -ErrorAction SilentlyContinue)
             foreach ($px in $proxies) {
-                try { Remove-Item -LiteralPath $px.FullName -Recurse -Force -ErrorAction SilentlyContinue } catch {}
+                try { Remove-Item -LiteralPath $px.FullName -Recurse -Force -ErrorAction SilentlyContinue } catch { if (Get-Command Write-ToolkitDebugOnly -ErrorAction Ignore) { Write-ToolkitDebugOnly ('[DEBUG] Clear-AmPs7AppxProxyTemp: ' + $_.Exception.Message) } }
             }
         }
-    } catch {}
+    } catch { if (Get-Command Write-ToolkitDebugOnly -ErrorAction Ignore) { Write-ToolkitDebugOnly ('[DEBUG] Clear-AmPs7AppxProxyTemp: ' + $_.Exception.Message) } }
 }
