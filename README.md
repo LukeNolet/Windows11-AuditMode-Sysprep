@@ -213,7 +213,6 @@ Pro or higher. Older builds use registry and per-user fallbacks where newer cmdl
   tests (`tests\Invoke-PesterTests.ps1`), with Windows PowerShell 5.1 (64-bit and 32-bit)
   and PowerShell 7. Run the tests yourself with
   `powershell -NoProfile -ExecutionPolicy Bypass -File tests\Invoke-PesterTests.ps1`.
-* AI assistants: read [GEMINI.md](GEMINI.md) first.
 
 ---
 
