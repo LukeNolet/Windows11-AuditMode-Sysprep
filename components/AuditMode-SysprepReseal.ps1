@@ -1,6 +1,6 @@
 # ============================================================================
 # Component : AuditMode-SysprepReseal
-# Version   : 3.5.0
+# Version   : 3.6.0
 # Requires  : Windows PowerShell 5.1 or PowerShell 7.x, Set-StrictMode 2.0 safe
 # Depends on: every other component embedded in Run-Sysprep.cmd
 # Purpose   : Entry point of the Sysprep reseal tool. Six read-only checks, then
@@ -16,7 +16,7 @@
 # ============================================================================
 Set-StrictMode -Version 2.0
 
-function Invoke-SysprepReseal {
+function Invoke-AmSysprepReseal {
     $ScriptDir = [string]$env:SCRIPT_DIR
     if ([string]::IsNullOrWhiteSpace($ScriptDir)) { $ScriptDir = (Get-Location).Path }
     if ($ScriptDir.Length -gt 3) { $ScriptDir = $ScriptDir.TrimEnd('\') }
@@ -35,12 +35,25 @@ function Invoke-SysprepReseal {
         Write-ToolkitLog '  (checks follow the Microsoft Learn Sysprep, Autopilot and Intune documentation)' 'DarkCyan'
         Write-ToolkitLog '============================================================================' 'Cyan'
 
+        # Dependency check before anything else (shared Toolkit-DependencyCheck): stops with
+        # exit code 1 and an Action line when this PC cannot run the tool.
+        $dep = Test-ToolkitDependencies -ToolName 'Run-Sysprep' -MinimumBuild 10240 -RequireAdmin $true -AllowServerCore $false `
+            -Commands @('Get-CimInstance') `
+            -OptionalCommands @('Get-AppxPackage', 'Get-AppxProvisionedPackage', 'Get-BitLockerVolume', 'Get-NetAdapter', 'Get-Tpm') `
+            -Programs @('Sysprep\sysprep.exe')
+        Write-ToolkitDependencyReport -Result $dep
+        if (-not $dep.Ok) {
+            Write-ToolkitLog '[ERROR] Run-Sysprep cannot run on this PC. Follow the Action lines above. Nothing was changed.' 'Red'
+            $exitCode = 1
+            return
+        }
+
         $hardBlockers = 0
 
         # Check 1/6: Audit Mode + OS Eligibility + Workgroup + Zero Entra ID / Intune MDM
         Set-ToolkitActivityStep -Step 1 -Label 'Checking Audit Mode, OS eligibility, Domain, Entra ID & Intune MDM'
-        $osState = Get-OsAndAuditState
-        $enr     = Get-EntraAndMdmEnrollmentState
+        $osState = Get-AmOsAndAuditState
+        $enr     = Get-AmEntraAndMdmEnrollmentState
         Write-ToolkitLog ('[INFO] OS         : ' + $osState.Caption + ' (' + $osState.OsFamily + ' ' + $osState.DisplayVersion + ', Build ' + $osState.BuildNumber + ', Edition=' + $osState.EditionID + ', ' + $osState.Architecture + ')') 'White'
         Write-ToolkitLog ('[INFO] ImageState : ' + $osState.ImageState + ' | AuditBoot=' + $osState.AuditBoot + ' | GeneralizationState=' + $osState.GeneralizationState + ' | CleanupState=' + $osState.CleanupState) 'White'
         Write-ToolkitLog ('[INFO] PowerShell : ' + $PSVersionTable.PSVersion.ToString() + ' (' + $PSVersionTable.PSEdition + ')') 'DarkCyan'
@@ -56,7 +69,7 @@ function Invoke-SysprepReseal {
             $hardBlockers++
             Write-ToolkitLog '[BLOCKER] Running under NT AUTHORITY\SYSTEM. Log into the interactive Audit Mode Administrator desktop.' 'Red'
         }
-        if (-not (Test-IsInAuditMode -OsState $osState)) {
+        if (-not (Test-AmIsInAuditMode -OsState $osState)) {
             $hardBlockers++
             Write-ToolkitLog '[BLOCKER] PC is NOT in Windows Audit Mode. Running Sysprep on a live PC is blocked for safety.' 'Red'
         } else {
@@ -87,7 +100,7 @@ function Invoke-SysprepReseal {
 
         # Check 2/6: Pending Reboots, Active Servicing Locks & System Drive Disk Space
         Set-ToolkitActivityStep -Step 2 -Label 'Checking pending reboots, active servicing locks & disk space'
-        $servState = Get-PendingRebootAndServicingState
+        $servState = Get-AmPendingRebootAndServicingState
         if ($servState.FreeSpaceGb -ge 0 -and $servState.FreeSpaceGb -lt 5.0) {
             $hardBlockers++
             Write-ToolkitLog ('[BLOCKER] Low disk space on ' + $servState.SystemDrive + ' (' + $servState.FreeSpaceGb + ' GB free; minimum 5.0 GB required).') 'Red'
@@ -110,17 +123,17 @@ function Invoke-SysprepReseal {
 
         # Check 3/6: 3-Tier Locale-Independent BitLocker / Device Encryption Gate
         Set-ToolkitActivityStep -Step 3 -Label 'Checking BitLocker decryption status on fixed volumes'
-        $blState = Get-FixedVolumeBitLockerState
+        $blState = Get-AmFixedVolumeBitLockerState
         if (-not $blState.AllDecrypted) {
             $hardBlockers++
-            Write-ToolkitLog ('[BLOCKER] BitLocker / Device Encryption is active (' + ($blState.EncryptedVolumes -join '; ') + '; causes Sysprep 0x80310039). Run: manage-bde -off ' + (Get-SystemDriveRoot)) 'Red'
+            Write-ToolkitLog ('[BLOCKER] BitLocker / Device Encryption is active (' + ($blState.EncryptedVolumes -join '; ') + '; causes Sysprep 0x80310039). Run: manage-bde -off ' + (Get-AmSystemDriveRoot)) 'Red'
         } else {
             Write-ToolkitLog ('[PASS] All fixed volumes decrypted (' + $blState.TierUsed + ').') 'Green'
         }
 
         # Check 4/6: Autopilot Pre-Provisioning, Intune Cleanliness, UEFI/TPM, Third-Party AV & AC Power
         Set-ToolkitActivityStep -Step 4 -Label 'Auditing Autopilot Pre-Provisioning & Intune cleanliness'
-        $ap = Get-AutopilotPreProvisionReadiness -EditionID $osState.EditionID
+        $ap = Get-AmAutopilotPreProvisionReadiness -EditionID $osState.EditionID
         if ($ap.EditionSupported) {
             Write-ToolkitLog ('[PASS] Edition (' + $osState.EditionID + ') is supported for Autopilot Pre-provisioning & Intune.') 'Green'
         } else {
@@ -160,7 +173,7 @@ function Invoke-SysprepReseal {
 
         # Check 5/6: Build-Aware Store Appx Provisioning Parity (Blocker ONLY for Mode [2] /generalize; safe for Mode [1] /oobe)
         Set-ToolkitActivityStep -Step 5 -Label 'Checking Store Appx provisioning parity'
-        $appxState  = Get-AppxProvisioningState -BuildNumber $osState.BuildNumber
+        $appxState  = Get-AmAppxProvisioningState -BuildNumber $osState.BuildNumber
         $mismatches = @($appxState.Mismatches)
         if (-not $appxState.QuerySucceeded) {
             Write-ToolkitLog ('[WARN] Unable to verify Store Appx provisioning parity (' + $appxState.ErrorMessage + ').') 'Yellow'
@@ -184,7 +197,7 @@ function Invoke-SysprepReseal {
 
         # Check 6/6: Network Status
         Set-ToolkitActivityStep -Step 6 -Label 'Checking network state'
-        $netState = Test-OfflineNetworkState
+        $netState = Test-AmOfflineNetworkState
         if (-not $netState.IsOffline) {
             Write-ToolkitLog ('[INFO] Network is currently ONLINE (' + ($netState.ActiveAdapters -join ', ') + '; disconnecting before Sysprep is optional for Mode [1] /oobe, strongly recommended for Mode [2] /generalize).') 'DarkCyan'
         } else {
@@ -192,7 +205,7 @@ function Invoke-SysprepReseal {
         }
 
         # Answer files that Windows Setup would use again after Sysprep (read-only, warning only)
-        $answer = Get-SysprepAnswerFileState
+        $answer = Get-AmSysprepAnswerFileState
         if (@($answer.Files).Count -gt 0) {
             Write-ToolkitLog ('[WARN] Answer file(s) Windows Setup can use again after Sysprep: ' + (@($answer.Files) -join ', ')) 'Yellow'
             Write-ToolkitLog '       Microsoft Learn: a cached answer file in %WINDIR%\Panther is used and should be deleted before delivery.' 'Yellow'
@@ -209,11 +222,11 @@ function Invoke-SysprepReseal {
             Set-ToolkitTaskbarProgress -State 2 -Percent 100
             Write-ToolkitLog '' 'White'
             Write-ToolkitLog ('[ABORTED] ' + $hardBlockers + ' hard blocker(s) detected. Resolve them before running Sysprep.') 'Red'
-            Write-StoreLockReminder
+            Write-AmStoreLockReminder
             $exitCode = 2
         } elseif ($env:TOOLKIT_NONINTERACTIVE -eq '1') {
             Write-ToolkitLog '[INFO] Non-interactive mode: all hard pre-flight checks passed; skipping interactive sysprep.exe launch.' 'Cyan'
-            Write-StoreLockReminder
+            Write-AmStoreLockReminder
             Set-ToolkitTaskbarProgress -State 1 -Percent 100
             $exitCode = 0
         } else {
@@ -245,7 +258,7 @@ function Invoke-SysprepReseal {
                     $modeLabel   = 'Reseal to OOBE ONLY (/oobe /shutdown)'
                 } else {
                     Write-ToolkitLog '[INFO] Mode [1] cancelled at confirmation. No changes were made.' 'Yellow'
-                    Write-StoreLockReminder
+                    Write-AmStoreLockReminder
                     $exitCode = 0
                 }
             } elseif ($modeSel -eq '2') {
@@ -269,7 +282,7 @@ function Invoke-SysprepReseal {
                 }
                 if ($genBlocks -gt 0) {
                     Set-ToolkitTaskbarProgress -State 2 -Percent 100
-                    Write-StoreLockReminder
+                    Write-AmStoreLockReminder
                     $exitCode = 2
                 } else {
                     # /generalize cannot be undone: require a typed confirmation, not a single keypress
@@ -283,13 +296,13 @@ function Invoke-SysprepReseal {
                         $isGeneralize = $true
                     } else {
                         Write-ToolkitLog '[INFO] Mode [2] cancelled at confirmation. No changes were made.' 'Yellow'
-                        Write-StoreLockReminder
+                        Write-AmStoreLockReminder
                         $exitCode = 0
                     }
                 }
             } else {
                 Write-ToolkitLog '[INFO] Sysprep launch cancelled by operator.' 'Yellow'
-                Write-StoreLockReminder
+                Write-AmStoreLockReminder
                 $exitCode = 0
             }
 
@@ -297,7 +310,7 @@ function Invoke-SysprepReseal {
                 # Checked before anything changes: no lock removal and no cleanup without sysprep.exe
                 Set-ToolkitTaskbarProgress -State 2 -Percent 100
                 Write-ToolkitLog ('[ERROR] sysprep.exe not found at: ' + $sysprepExe + '. Nothing was changed.') 'Red'
-                Write-StoreLockReminder
+                Write-AmStoreLockReminder
                 $sysprepArgs = ''
                 $exitCode = 8
             }
@@ -305,7 +318,7 @@ function Invoke-SysprepReseal {
             if (-not [string]::IsNullOrEmpty($sysprepArgs)) {
                 # Step A: Cleanly remove temporary Store AutoDownload=2 lock & verify zero policy tattoo for Intune
                 $lockRemoved = $true
-                if (Remove-StoreAutoDownloadLock) {
+                if (Remove-AmStoreAutoDownloadLock) {
                     Write-ToolkitLog '[PASS] Removed temporary Store AutoDownload policy lock (verified clean for Intune/Autopilot).' 'Green'
                 } else {
                     Write-ToolkitLog '[WARN] Could not verify removal of HKLM:\SOFTWARE\Policies\Microsoft\WindowsStore\AutoDownload.' 'Yellow'
@@ -327,10 +340,10 @@ function Invoke-SysprepReseal {
                 }
 
                 # Step C: Clean PS 7 proxy temp (and full update/Panther/temp cache purge for Mode [2] /generalize)
-                Clear-Ps7AppxProxyTemp
+                Clear-AmPs7AppxProxyTemp
                 if ($isGeneralize) {
                     Write-ToolkitLog '[INFO] Running pre-generalize cleanup (update cache, temp, old Panther logs)...' 'Cyan'
-                    Invoke-PreGeneralizeCleanup -ScriptDir $ScriptDir -ProtectedPaths @($env:LOG_FILE, $script:ToolkitTranscriptPath, $env:TOOLKIT_REPLAY_FILE, $env:TOOLKIT_PAUSED_FLAG)
+                    Invoke-AmPreGeneralizeCleanup -ScriptDir $ScriptDir -ProtectedPaths @($env:LOG_FILE, $script:ToolkitTranscriptPath, $env:TOOLKIT_REPLAY_FILE, $env:TOOLKIT_PAUSED_FLAG)
                 }
 
                 # Step D: Launch sysprep.exe synchronously and validate BOTH exit code AND Panther setuperr.log
@@ -342,25 +355,25 @@ function Invoke-SysprepReseal {
                     $launchTime = Get-Date
                     Write-ToolkitLog ('[RUN] Launching ' + $modeLabel + ': ' + $sysprepExe + ' ' + $sysprepArgs) 'Cyan'
                     $p = Start-Process -FilePath $sysprepExe -ArgumentList $sysprepArgs -PassThru -Wait
-                    $newErrLogged = Test-NewSysprepErrorLog -SinceTime $launchTime
+                    $newErrLogged = Test-AmNewSysprepErrorLog -SinceTime $launchTime
                     # Sysprep /oobe sets ImageState to IMAGE_STATE_*_RESEAL_TO_OOBE (Microsoft Learn,
                     # "Windows Setup States"). Anything else means the PC was not sealed.
                     $imgAfter = [string](Get-ToolkitRegValue -Path 'HKLM:\SOFTWARE\Microsoft\Windows\CurrentVersion\Setup\State' -Name 'ImageState' -DefaultValue '')
                     # An unreadable ImageState is not taken as "not sealed": putting the lock back on a
                     # sealed PC would leave Store updates off on the delivered PC.
-                    $stateSaysNotSealed = (-not [string]::IsNullOrWhiteSpace($imgAfter)) -and (-not (Test-SysprepSealedImageState -ImageState $imgAfter))
+                    $stateSaysNotSealed = (-not [string]::IsNullOrWhiteSpace($imgAfter)) -and (-not (Test-AmSysprepSealedImageState -ImageState $imgAfter))
                     $sealed = ($p.ExitCode -eq 0) -and (-not $stateSaysNotSealed)
                     Write-ToolkitLog ('[INFO] ImageState after sysprep.exe: ' + $(if ([string]::IsNullOrWhiteSpace($imgAfter)) { 'not readable' } else { $imgAfter })) 'DarkCyan'
 
                     if ($p.ExitCode -ne 0) {
                         Set-ToolkitTaskbarProgress -State 2 -Percent 100
                         Write-ToolkitLog ('[ERROR] sysprep.exe exited with code ' + $p.ExitCode + ' (this tool returns exit code 10).') 'Red'
-                        Write-ToolkitLog ('[DIAG]  ' + (Get-SysprepErrorDiagnosis)) 'Yellow'
+                        Write-ToolkitLog ('[DIAG]  ' + (Get-AmSysprepErrorDiagnosis)) 'Yellow'
                         $exitCode = 10
                     } elseif ($newErrLogged) {
                         Set-ToolkitTaskbarProgress -State 2 -Percent 100
                         Write-ToolkitLog '[ERROR] sysprep.exe returned exit code 0 but wrote fatal error(s) to Panther\setuperr.log.' 'Red'
-                        Write-ToolkitLog ('[DIAG]  ' + (Get-SysprepErrorDiagnosis)) 'Yellow'
+                        Write-ToolkitLog ('[DIAG]  ' + (Get-AmSysprepErrorDiagnosis)) 'Yellow'
                         if ($sealed) {
                             # ImageState says the PC is sealed and sysprep.exe is shutting it down: do not hold the window open.
                             Write-ToolkitLog '[INFO] ImageState shows the PC was sealed for OOBE anyway; it is shutting down. Check the log above at the next start.' 'Yellow'
@@ -370,7 +383,7 @@ function Invoke-SysprepReseal {
                     } elseif ($stateSaysNotSealed) {
                         Set-ToolkitTaskbarProgress -State 2 -Percent 100
                         Write-ToolkitLog ('[ERROR] sysprep.exe returned exit code 0, but ImageState is still ' + $imgAfter + ', so the PC was not sealed.') 'Red'
-                        Write-ToolkitLog ('[DIAG]  ' + (Get-SysprepErrorDiagnosis)) 'Yellow'
+                        Write-ToolkitLog ('[DIAG]  ' + (Get-AmSysprepErrorDiagnosis)) 'Yellow'
                         $exitCode = 9
                     } else {
                         Set-ToolkitTaskbarProgress -State 1 -Percent 100
@@ -396,7 +409,7 @@ function Invoke-SysprepReseal {
         # does not start updating Store apps while it is still in Audit Mode.
         if ($lockRemoved -and -not $sealed) {
             try {
-                if (Set-StoreAutoDownloadLock) {
+                if (Set-AmStoreAutoDownloadLock) {
                     Write-ToolkitLog '[INFO] Sysprep did not seal this PC, so the temporary Store AutoDownload=2 lock was put back.' 'Yellow'
                 } else {
                     Write-ToolkitLog '[WARN] Sysprep did not seal this PC and the Store AutoDownload=2 lock could not be put back. Run the Start script again.' 'Yellow'
@@ -405,7 +418,7 @@ function Invoke-SysprepReseal {
         }
         $global:TOOLKIT_EXIT_CODE = $exitCode
         $activityResult = if ($exitCode -eq 0) { 'Completed' } else { 'Failed' }
-        Clear-Ps7AppxProxyTemp
+        Clear-AmPs7AppxProxyTemp
         Stop-ToolkitLog -ExitCode $exitCode
         if ($skipExitPause) {
             # Sysprep is shutting the PC down: restore the console without a replay and release it

@@ -1,13 +1,13 @@
 # ============================================================================
 # Component : Check-OfflineNetwork
-# Version   : 3.5.0
+# Version   : 3.6.0
 # Requires  : Windows PowerShell 5.1 or PowerShell 7.x, Set-StrictMode 2.0 safe
 # Depends on: components/shared/Toolkit-SafeHelpers.ps1, Toolkit-Log.ps1
 # Purpose   : 3-tier correlated offline network verification
 # ============================================================================
 Set-StrictMode -Version 2.0
 
-function Test-OfflineNetworkState {
+function Test-AmOfflineNetworkState {
     $activeAdapters = @()
     $routedAdapters = @()
     $tierUsed       = 'None'

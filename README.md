@@ -51,6 +51,26 @@ Store app updates turned off.
 
 ---
 
+## Dependency check before step 1
+
+Both scripts first check that this PC can run them (shared `Toolkit-DependencyCheck`)
+and print one line per problem with an `Action:` line. Nothing is changed before this
+check passes.
+
+| Item | Result when missing | Action shown |
+| :--- | :--- | :--- |
+| Windows 10 or later (build 10240+) | Stops, exit `1` | Use a supported Windows version |
+| Administrator | Stops, exit `1` | Run as administrator |
+| Server Core | Stops, exit `1` | Use Windows 10 or 11 with a desktop |
+| PowerShell 5.1 or later, FullLanguage mode | Stops, exit `1` | Update Windows / ask the administrator to allow the tool |
+| `Get-CimInstance`; `reg.exe` (Start script) or `System32\Sysprep\sysprep.exe` (Run-Sysprep) | Stops, exit `1` | `/ForcePS5` under PowerShell 7, otherwise repair Windows |
+| `Get-AppxPackage`, `Get-AppxProvisionedPackage`, `Get-BitLockerVolume`, `Get-NetAdapter`, `Get-Tpm` | Warning; the script uses its registry and per-user fallbacks | none needed |
+| 32-bit PowerShell on 64-bit Windows | Warning | Start from the `.cmd`, which opens 64-bit PowerShell |
+| PowerShell 7 | Information, or a warning when the installed 7.x is out of support | Whether it can be installed safely on this PC and the exact command. It is optional; on 32-bit Windows 10 it is not available and the scripts use Windows PowerShell 5.1 |
+
+One pair of scripts covers every supported Windows version, so there is no separate
+compatibility edition.
+
 ## What each script does, step by step
 
 Each step prints a `[HH:mm:ss] Step N of 6` line, then `[PASS]`, `[WARN]`, `[BLOCKER]`,
@@ -144,7 +164,7 @@ accounts, leftover policies, battery power and network state.
 | Code | Meaning |
 | :--- | :--- |
 | `0` | Ready, finished, or cancelled by you (nothing changed) |
-| `1` | Error, not administrator, or UAC declined |
+| `1` | Error, not administrator, UAC declined, or the dependency check found a blocker (nothing changed) |
 | `2` | A safety check blocked the run. The Start script made no changes |
 | `8` | `sysprep.exe` not found |
 | `9` | `sysprep.exe` returned `0` but wrote errors to `Panther\setuperr.log`, or `ImageState` shows the PC was not sealed |
@@ -196,7 +216,7 @@ Pro or higher. Older builds use registry and per-user fallbacks where newer cmdl
 | Path | What it is |
 | :--- | :--- |
 | `RUN-IMMEDIATELY-NO-INTERNET-AUDIT-MODE-START.cmd`, `Run-Sysprep.cmd` | The two tools. Standalone; the PowerShell inside is generated from `components\` |
-| `components\*.ps1` | The checks and the two entry points (`AuditMode-StartCheck.ps1`, `AuditMode-SysprepReseal.ps1`) |
+| `components\*.ps1` | The checks and the two entry points (`Invoke-AmStartCheck` in `AuditMode-StartCheck.ps1`, `Invoke-AmSysprepReseal` in `AuditMode-SysprepReseal.ps1`). Every function uses the `Am` prefix (`functionPrefix` in `toolkit.json`, enforced by `tools/verify-toolkit.mjs`), so these files can sit next to other tools' modules in a combined script. Both entry points change the PC (Store policy, Sysprep), so this tool has no read-only host entry and is left out of an all-in-one script; see [ARCHITECTURE.md](https://github.com/LukeNolet/Powershell-sub-components-/blob/main/docs/ARCHITECTURE.md) |
 | `components\shared\*.ps1` | Verbatim copies of the shared toolkit components |
 | `tests\AuditMode.Tests.ps1`, `tests\Invoke-PesterTests.ps1` | Pester 5 unit tests (all PC access mocked; the Store policy tests use a throw-away `HKCU` key) |
 | `docs\Windows11_AuditMode_Sysprep_Guide.pdf` | Printable guide |
@@ -218,6 +238,8 @@ Pro or higher. Older builds use registry and per-user fallbacks where newer cmdl
 
 ## Sources
 
+- [Install PowerShell 7 on Windows](https://learn.microsoft.com/en-us/powershell/scripting/install/installing-powershell-on-windows) - Microsoft Learn: PowerShell 7 installs side by side with Windows PowerShell 5.1, x64 and Arm64 packages only, and the winget and MSI commands the dependency check shows.
+- [PowerShell Support Lifecycle](https://learn.microsoft.com/en-us/powershell/scripting/install/powershell-support-lifecycle) - Microsoft Learn: which PowerShell 7 releases are still supported, used for the dependency check's PowerShell 7 advice.
 - [Windows Autopilot for pre-provisioned deployment](https://learn.microsoft.com/en-us/autopilot/pre-provision) - Microsoft Learn: five Windows key presses at OOBE, reseal.
 - [Windows Autopilot requirements](https://learn.microsoft.com/en-us/autopilot/requirements) - Microsoft Learn: editions and TPM 2.0.
 - [Audit Mode overview](https://learn.microsoft.com/en-us/windows-hardware/manufacture/desktop/audit-mode-overview) - Microsoft Learn: entering Audit Mode with Ctrl+Shift+F3.

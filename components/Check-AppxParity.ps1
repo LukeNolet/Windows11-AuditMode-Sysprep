@@ -1,13 +1,13 @@
 # ============================================================================
 # Component : Check-AppxParity
-# Version   : 3.5.0
+# Version   : 3.6.0
 # Requires  : Windows PowerShell 5.1 or PowerShell 7.x, Set-StrictMode 2.0 safe
 # Depends on: components/shared/Toolkit-SafeHelpers.ps1, Toolkit-Log.ps1
 # Purpose   : Build-aware Store AppX provisioning parity check (0x80073cf2 / KB2769827)
 # ============================================================================
 Set-StrictMode -Version 2.0
 
-function Test-AppxUserEntryInstalled {
+function Test-AmAppxUserEntryInstalled {
     # True for Installed and Installed(pending removal), which both still trigger
     # 0x80073cf2. Staged, Paused and other states return $false. A live entry has an
     # InstallState enum, whose name is the same in every display language. The text
@@ -22,14 +22,14 @@ function Test-AppxUserEntryInstalled {
     return ($eStr -match '(\]:\s*|\[|^\s*)Installed\b')
 }
 
-function ConvertTo-AppxInventoryItem {
+function ConvertTo-AmAppxInventoryItem {
     # One package from Get-AppxPackage -AllUsers, reduced to the fields the parity check
     # needs. Installed is decided here, while the package is still a live object.
     param($Package)
     $pui = @(Get-ToolkitSafeProperty -InputObject $Package -PropertyName 'PackageUserInformation' -DefaultValue @())
     $installed = $false
     foreach ($entry in $pui) {
-        if (Test-AppxUserEntryInstalled -Entry $entry) { $installed = $true; break }
+        if (Test-AmAppxUserEntryInstalled -Entry $entry) { $installed = $true; break }
     }
     return [PSCustomObject]@{
         Name              = [string](Get-ToolkitSafeProperty -InputObject $Package -PropertyName 'Name' -DefaultValue '')
@@ -43,7 +43,7 @@ function ConvertTo-AppxInventoryItem {
     }
 }
 
-function Invoke-AppxInventoryInWindowsPowerShell {
+function Invoke-AmAppxInventoryInWindowsPowerShell {
     # PowerShell 7 only. Loading Appx through the Windows PowerShell compatibility session
     # turns each PackageUserInformation entry into display text ("SID [user]: Installed"),
     # which follows the display language. Here a separate Windows PowerShell 5.1 reads
@@ -89,7 +89,7 @@ function Invoke-AppxInventoryInWindowsPowerShell {
     return ,@($items | ForEach-Object { $_ } | Where-Object { $null -ne $_ })
 }
 
-function Get-AppxProvisioningState {
+function Get-AmAppxProvisioningState {
     param(
         [Parameter(Mandatory = $false)]
         [int]$BuildNumber = 0
@@ -128,7 +128,7 @@ function Get-AppxProvisioningState {
                 $key = $dn.ToLowerInvariant()
                 if (-not $provMap.ContainsKey($key)) {
                     $provMap[$key] = $ver
-                } elseif ((Compare-VersionStrings -VersionA $ver -VersionB $provMap[$key]) -gt 0) {
+                } elseif ((Compare-AmVersionStrings -VersionA $ver -VersionB $provMap[$key]) -gt 0) {
                     $provMap[$key] = $ver
                 }
             }
@@ -147,9 +147,9 @@ function Get-AppxProvisioningState {
                 # install state is never parsed from translated display text. Windows
                 # PowerShell 5.1 (or PowerShell 7 when that child fails) reads them here.
                 $userPkgs = $null
-                if ($PSVersionTable.PSVersion.Major -ge 7) { $userPkgs = Invoke-AppxInventoryInWindowsPowerShell }
+                if ($PSVersionTable.PSVersion.Major -ge 7) { $userPkgs = Invoke-AmAppxInventoryInWindowsPowerShell }
                 if ($null -eq $userPkgs) {
-                    $userPkgs = @(@(Get-AppxPackage -AllUsers -ErrorAction Stop) | ForEach-Object { ConvertTo-AppxInventoryItem -Package $_ })
+                    $userPkgs = @(@(Get-AppxPackage -AllUsers -ErrorAction Stop) | ForEach-Object { ConvertTo-AmAppxInventoryItem -Package $_ })
                 }
                 $userQueryOk = $true
                 foreach ($up in @($userPkgs)) {
@@ -173,7 +173,7 @@ function Get-AppxProvisioningState {
                     $key = $name.ToLowerInvariant()
                     if (-not $provMap.ContainsKey($key)) {
                         $mismatches += ($full + ' [Not Provisioned] -> ' + $remCmd)
-                    } elseif ((Compare-VersionStrings -VersionA $ver -VersionB $provMap[$key]) -gt 0) {
+                    } elseif ((Compare-AmVersionStrings -VersionA $ver -VersionB $provMap[$key]) -gt 0) {
                         $mismatches += ($full + ' [User ' + $ver + ' > Provisioned ' + $provMap[$key] + '] -> ' + $remCmd)
                     }
                 }
@@ -192,11 +192,11 @@ function Get-AppxProvisioningState {
     }
 }
 
-function Get-AppxProvisioningMismatches {
+function Get-AmAppxProvisioningMismatches {
     param(
         [Parameter(Mandatory = $false)]
         [int]$BuildNumber = 0
     )
-    $st = Get-AppxProvisioningState -BuildNumber $BuildNumber
+    $st = Get-AmAppxProvisioningState -BuildNumber $BuildNumber
     return @($st.Mismatches)
 }
