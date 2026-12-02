@@ -66,7 +66,7 @@ check passes.
 | `Get-CimInstance`; `reg.exe` (Start script) or `System32\Sysprep\sysprep.exe` (Run-Sysprep) | Stops, exit `1` | `/ForcePS5` under PowerShell 7, otherwise repair Windows |
 | `Get-AppxPackage`, `Get-AppxProvisionedPackage`, `Get-BitLockerVolume`, `Get-NetAdapter`, `Get-Tpm` | Warning; the script uses its registry and per-user fallbacks | none needed |
 | 32-bit PowerShell on 64-bit Windows | Warning | Start from the `.cmd`, which opens 64-bit PowerShell |
-| PowerShell 7 | Information, or a warning when the installed 7.x is out of support | Whether it can be installed safely on this PC and the exact command. It is optional; on 32-bit Windows 10 it is not available and the scripts use Windows PowerShell 5.1 |
+| PowerShell 7 | Information, or a warning when the installed 7.x is out of support | Whether it can be installed safely on this PC and the exact command. It is optional; on 32-bit Windows 10 it is not available and the scripts use Windows PowerShell 5.1. PowerShell 7 counts as installed whether it came from the MSI or the Microsoft Store: the launcher and the check look at the MSI path, the Store alias and package, and `pwsh` on `PATH`, and the report says which one was found. |
 
 One pair of scripts covers every supported Windows version, so there is no separate
 compatibility edition.
