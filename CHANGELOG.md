@@ -7,6 +7,18 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+## [3.7.0] - 2026-12-02
+
+### Changed
+- Logging is in the `logs` folder next to the script only (no `%PUBLIC%` fallback), very
+  detailed (environment snapshot, commands, errors with stack), not shown in the terminal;
+  the last 20 runs are kept.
+- The dependency check states the Administrator need with the shared `-Admin 'Required'`
+  mode (same behavior: not elevated stops with exit `1` and "Run as administrator").
+- Shared components, launchers and verify tools synced to Powershell-sub-components- 1.9.0:
+  elevation opens Windows Terminal directly (one window hop fewer), PowerShell 5.1
+  syntax lint added to CI.
+
 ## [3.6.0] - 2026-12-01
 
 Modular build and dependency check (Powershell-sub-components 1.6.0).

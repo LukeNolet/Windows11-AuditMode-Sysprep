@@ -1,6 +1,6 @@
 # ============================================================================
 # Component : AuditMode-SysprepReseal
-# Version   : 3.6.0
+# Version   : 3.7.0
 # Requires  : Windows PowerShell 5.1 or PowerShell 7.x, Set-StrictMode 2.0 safe
 # Depends on: every other component embedded in Run-Sysprep.cmd
 # Purpose   : Entry point of the Sysprep reseal tool. Six read-only checks, then
@@ -26,7 +26,7 @@ function Invoke-AmSysprepReseal {
     $sealed        = $false
     try {
         [void](Enter-ToolkitSessionGuards -AllowScroll ($env:TOOLKIT_ALLOW_SCROLL -eq '1') -NonInteractive ($env:TOOLKIT_NONINTERACTIVE -eq '1'))
-        $env:LOG_FILE = Initialize-ToolkitLog -PreferredDir $ScriptDir -Prefix 'RunSysprep' -FallbackFolderName 'Windows-AuditSysprep-Logs'
+        $env:LOG_FILE = Initialize-ToolkitLog -PreferredDir $ScriptDir -Prefix 'RunSysprep'
         Start-ToolkitActivity -Name 'Sysprep reseal' -TotalSteps 6
         $null = Test-ToolkitFreeMemory -MinimumMB 1024 -RecommendedMB 2048 -Purpose 'Sysprep'
 
@@ -37,7 +37,7 @@ function Invoke-AmSysprepReseal {
 
         # Dependency check before anything else (shared Toolkit-DependencyCheck): stops with
         # exit code 1 and an Action line when this PC cannot run the tool.
-        $dep = Test-ToolkitDependencies -ToolName 'Run-Sysprep' -MinimumBuild 10240 -RequireAdmin $true -AllowServerCore $false `
+        $dep = Test-ToolkitDependencies -ToolName 'Run-Sysprep' -MinimumBuild 10240 -Admin 'Required' -AllowServerCore $false `
             -Commands @('Get-CimInstance') `
             -OptionalCommands @('Get-AppxPackage', 'Get-AppxProvisionedPackage', 'Get-BitLockerVolume', 'Get-NetAdapter', 'Get-Tpm') `
             -Programs @('Sysprep\sysprep.exe')

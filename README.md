@@ -191,7 +191,7 @@ Ctrl+C followed by "Terminate batch job (Y/N)? Y" can leave behind.
 | `/ForcePS5` | Use Windows PowerShell 5.1 even when PowerShell 7 is installed |
 | `/?` | Show usage |
 
-* **Log:** `logs\` next to the script, or `%PUBLIC%\Documents\Windows-AuditSysprep-Logs`.
+* **Logs:** `logs\` next to the script only, never shown in the terminal: a very detailed debug log (environment snapshot, commands with exit codes and durations, errors with stack) plus a transcript; the last 20 runs are kept. If the script folder is not writable the script runs without a log.
 * **Running indicator:** `[HH:mm:ss] Step N of 6` lines, a window title such as
   `[/ RUNNING 00:41 3/6 33%] Sysprep reseal - ...`, Windows Terminal taskbar progress, and
   `WAITING FOR INPUT` while a prompt waits.

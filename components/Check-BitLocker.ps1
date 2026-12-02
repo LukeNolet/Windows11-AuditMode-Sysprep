@@ -1,6 +1,6 @@
 # ============================================================================
 # Component : Check-BitLocker
-# Version   : 3.6.0
+# Version   : 3.7.0
 # Requires  : Windows PowerShell 5.1 or PowerShell 7.x, Set-StrictMode 2.0 safe
 # Depends on: components/shared/Toolkit-SafeHelpers.ps1, Toolkit-Log.ps1
 # Purpose   : 3-tier locale-independent fixed-volume BitLocker check (0x80310039)

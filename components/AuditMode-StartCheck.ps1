@@ -1,6 +1,6 @@
 # ============================================================================
 # Component : AuditMode-StartCheck
-# Version   : 3.6.0
+# Version   : 3.7.0
 # Requires  : Windows PowerShell 5.1 or PowerShell 7.x, Set-StrictMode 2.0 safe
 # Depends on: every other component embedded in
 #             RUN-IMMEDIATELY-NO-INTERNET-AUDIT-MODE-START.cmd
@@ -19,7 +19,7 @@ function Invoke-AmStartCheck {
     $exitCode = 1
     try {
         [void](Enter-ToolkitSessionGuards -AllowScroll ($env:TOOLKIT_ALLOW_SCROLL -eq '1') -NonInteractive ($env:TOOLKIT_NONINTERACTIVE -eq '1'))
-        $env:LOG_FILE = Initialize-ToolkitLog -PreferredDir $ScriptDir -Prefix 'AuditModeStartCheck' -FallbackFolderName 'Windows-AuditSysprep-Logs'
+        $env:LOG_FILE = Initialize-ToolkitLog -PreferredDir $ScriptDir -Prefix 'AuditModeStartCheck'
         Start-ToolkitActivity -Name 'Audit Mode start check' -TotalSteps 6
         $null = Test-ToolkitFreeMemory -MinimumMB 1024 -RecommendedMB 2048 -Purpose 'the Audit Mode start check'
 
@@ -30,7 +30,7 @@ function Invoke-AmStartCheck {
 
         # Dependency check before anything else (shared Toolkit-DependencyCheck): stops with
         # exit code 1 and an Action line when this PC cannot run the tool.
-        $dep = Test-ToolkitDependencies -ToolName 'The Audit Mode start check' -MinimumBuild 10240 -RequireAdmin $true -AllowServerCore $false `
+        $dep = Test-ToolkitDependencies -ToolName 'The Audit Mode start check' -MinimumBuild 10240 -Admin 'Required' -AllowServerCore $false `
             -Commands @('Get-CimInstance') `
             -OptionalCommands @('Get-AppxPackage', 'Get-AppxProvisionedPackage', 'Get-BitLockerVolume', 'Get-NetAdapter', 'Get-Tpm') `
             -Programs @('reg.exe')
