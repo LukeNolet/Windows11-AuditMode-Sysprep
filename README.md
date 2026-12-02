@@ -66,7 +66,7 @@ check passes.
 | `Get-CimInstance`; `reg.exe` (Start script) or `System32\Sysprep\sysprep.exe` (Run-Sysprep) | Stops, exit `1` | `/ForcePS5` under PowerShell 7, otherwise repair Windows |
 | `Get-AppxPackage`, `Get-AppxProvisionedPackage`, `Get-BitLockerVolume`, `Get-NetAdapter`, `Get-Tpm` | Warning; the script uses its registry and per-user fallbacks | none needed |
 | 32-bit PowerShell on 64-bit Windows | Warning | Start from the `.cmd`, which opens 64-bit PowerShell |
-| PowerShell 7 | Information, or a warning when the installed 7.x is out of support | Whether it can be installed safely on this PC and the exact command. It is optional; on 32-bit Windows 10 it is not available and the scripts use Windows PowerShell 5.1. PowerShell 7 counts as installed whether it came from the MSI or the Microsoft Store: the launcher and the check look at the MSI path, the Store alias and package, and `pwsh` on `PATH`, and the report says which one was found. |
+| PowerShell 7 | Information, or a warning when the installed 7.x is out of support | Whether it can be installed safely on this PC and the exact command. It is optional; on 32-bit Windows 10 it is not available and the scripts use Windows PowerShell 5.1. PowerShell 7 counts as installed whether it came from the MSI or the Microsoft Store: the launcher and the check look at the MSI path, the Store alias and package, and `pwsh` on `PATH`, and the report says which one was found. Only PowerShell and Windows Terminal published by Microsoft are used (valid Microsoft signature, or the Microsoft Store package from publisher id `8wekyb3d8bbwe`); anything else is ignored with a warning. PowerShell **preview** is used only when no stable PowerShell 7 exists: the tool warns and asks first (default: Windows PowerShell 5.1), `/AllowPreview` skips the question, and a non-interactive run falls back to 5.1. |
 
 One pair of scripts covers every supported Windows version, so there is no separate
 compatibility edition.
@@ -189,6 +189,7 @@ Ctrl+C followed by "Terminate batch job (Y/N)? Y" can leave behind.
 | `/NoWT` | Stay in the current console instead of reopening in Windows Terminal |
 | `/AllowScroll` | Keep normal scrollback during the run |
 | `/ForcePS5` | Use Windows PowerShell 5.1 even when PowerShell 7 is installed |
+| `/AllowPreview` | Use PowerShell 7 preview (pre-release) without asking when no stable PowerShell 7 exists |
 | `/?` | Show usage |
 
 * **Logs:** `logs\` next to the script only, never shown in the terminal: a very detailed debug log (environment snapshot, commands with exit codes and durations, errors with stack) plus a transcript; the last 20 runs are kept. If the script folder is not writable the script runs without a log.
