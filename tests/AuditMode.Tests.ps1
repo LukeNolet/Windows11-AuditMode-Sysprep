@@ -40,6 +40,9 @@ BeforeAll {
     function Set-ToolkitTaskbarProgress { param($State, $Percent) }
     function Test-ToolkitFreeMemory { param($MinimumMB, $RecommendedMB, $Purpose) }
     function Wait-ToolkitExitKey { param($PausedFlagPath) }
+    # The dependency check reads the real PC; these tests cover the Sysprep flow, so it passes.
+    function Test-ToolkitDependencies { param([Parameter(ValueFromRemainingArguments)]$Rest) return [pscustomobject]@{ Ok = $true; Blocked = 0; Warnings = 0; Items = @() } }
+    function Write-ToolkitDependencyReport { param($Result, [switch]$ShowAll) }
     function Read-ToolkitTypedConfirmation { param($Word, $Prompt, $Details) return $false }
     function Get-CimInstance { param($ClassName, $Namespace, $Filter, $ErrorAction) return @() }
     function Get-AppxProvisionedPackage { param([switch]$Online, $ErrorAction) }
