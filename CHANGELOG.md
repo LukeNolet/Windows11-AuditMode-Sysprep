@@ -7,6 +7,29 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+## [3.6.0] - 2026-12-01
+
+Modular build and dependency check (Powershell-sub-components 1.6.0).
+
+### Added
+- **Dependency check before step 1** in both scripts (new shared component
+  `Toolkit-DependencyCheck` 1.0.0). Blocks with exit code `1`, before anything is
+  changed, when the build is older than 10240, the session is not elevated, the PC runs
+  Server Core, PowerShell is older than 5.1 or not in FullLanguage mode, or
+  `Get-CimInstance`, `reg.exe` (Start script) or `Sysprep\sysprep.exe` (Run-Sysprep) is
+  missing. Warns when the Appx, BitLocker, network or TPM cmdlets are missing or
+  PowerShell is 32-bit on 64-bit Windows. Every problem has an `Action:` line, and the
+  check says whether PowerShell 7 can be installed safely on this PC and how.
+
+### Changed
+- **Every function uses the `Am` prefix** (`Get-OsAndAuditState` is now
+  `Get-AmOsAndAuditState`, `Invoke-AuditModeStartCheck` is now `Invoke-AmStartCheck`,
+  `Invoke-SysprepReseal` is now `Invoke-AmSysprepReseal`, and so on; 32 functions),
+  declared as `functionPrefix` in `toolkit.json` and enforced by the shared
+  `verify-toolkit.mjs` check 9, so these modules cannot clash with another tool's
+  functions in a combined script. Behaviour and output are unchanged.
+- Shared re-sync from Powershell-sub-components 1.6.0: `tools/verify-toolkit.mjs`.
+
 ### Fixed
 - **Session output kept at the end of a PowerShell 7 run.** Shared
   `Toolkit-ScrollbackReplay` 1.1.1 (Powershell-sub-components- 1.4.1) is synced into

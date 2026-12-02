@@ -1,13 +1,13 @@
 # ============================================================================
 # Component : Decode-SysprepErrors
-# Version   : 3.5.0
+# Version   : 3.6.0
 # Requires  : Windows PowerShell 5.1 or PowerShell 7.x, Set-StrictMode 2.0 safe
 # Depends on: components/shared/Toolkit-SafeHelpers.ps1, Toolkit-Log.ps1
 # Purpose   : Panther setuperr.log HRESULT decoder & Mode [2] pre-generalize cleanup
 # ============================================================================
 Set-StrictMode -Version 2.0
 
-function Get-SysprepPantherLogPaths {
+function Get-AmSysprepPantherLogPaths {
     $winDir = $env:SystemRoot
     if ([string]::IsNullOrWhiteSpace($winDir)) { $winDir = 'C:\Windows' }
     # Normalize Sysnative -> System32 for 64-bit PowerShell processes
@@ -19,7 +19,7 @@ function Get-SysprepPantherLogPaths {
     )
 }
 
-function Test-SysprepSealedImageState {
+function Test-AmSysprepSealedImageState {
     # True when ImageState shows that Sysprep finished and the next start goes to OOBE:
     # IMAGE_STATE_SPECIALIZE_RESEAL_TO_OOBE (/oobe) or IMAGE_STATE_GENERALIZE_RESEAL_TO_OOBE
     # (/generalize /oobe). Microsoft Learn, "Windows Setup States".
@@ -31,12 +31,12 @@ function Test-SysprepSealedImageState {
     return ($ImageState -match '^IMAGE_STATE_(SPECIALIZE|GENERALIZE)_RESEAL_TO_OOBE$')
 }
 
-function Test-NewSysprepErrorLog {
+function Test-AmNewSysprepErrorLog {
     param(
         [Parameter(Mandatory = $true)]
         [datetime]$SinceTime
     )
-    foreach ($logPath in (Get-SysprepPantherLogPaths)) {
+    foreach ($logPath in (Get-AmSysprepPantherLogPaths)) {
         if (Test-Path -LiteralPath $logPath) {
             try {
                 $fi = Get-Item -LiteralPath $logPath -ErrorAction Stop
@@ -49,11 +49,11 @@ function Test-NewSysprepErrorLog {
     return $false
 }
 
-function Get-SysprepErrorDiagnosis {
+function Get-AmSysprepErrorDiagnosis {
     $foundPath = ''
     $lines = @()
     $candidates = @()
-    foreach ($logPath in (Get-SysprepPantherLogPaths)) {
+    foreach ($logPath in (Get-AmSysprepPantherLogPaths)) {
         if (Test-Path -LiteralPath $logPath) {
             try {
                 $fi = Get-Item -LiteralPath $logPath -ErrorAction Stop
@@ -105,7 +105,7 @@ function Get-SysprepErrorDiagnosis {
     return ($notes -join ' | ')
 }
 
-function Test-IsProtectedCleanupPath {
+function Test-AmIsProtectedCleanupPath {
     # True when $Path is one of the protected files, or a folder that contains one,
     # so pre-generalize cleanup never deletes this run's own log, transcript,
     # replay file or launcher flag (wherever the log fallback placed them).
@@ -134,7 +134,7 @@ function Test-IsProtectedCleanupPath {
     return $false
 }
 
-function Invoke-PreGeneralizeCleanup {
+function Invoke-AmPreGeneralizeCleanup {
     param(
         [Parameter(Mandatory = $false)]
         [string]$ScriptDir = '',
@@ -144,7 +144,7 @@ function Invoke-PreGeneralizeCleanup {
     )
 
     # 1. Clean PS 7 WinPSCompatSession temp proxies
-    Clear-Ps7AppxProxyTemp
+    Clear-AmPs7AppxProxyTemp
 
     # 2. Stop Windows Update / Store install services before clearing Download cache
     foreach ($svcName in @('wuauserv', 'bits', 'InstallService', 'UsoSvc', 'WaaSMedicSvc')) {
@@ -169,7 +169,7 @@ function Invoke-PreGeneralizeCleanup {
         if (Test-Path -LiteralPath $dir) {
             $items = @(Get-ChildItem -LiteralPath $dir -Force -ErrorAction SilentlyContinue)
             foreach ($it in $items) {
-                if (Test-IsProtectedCleanupPath -Path $it.FullName -ProtectedPaths $ProtectedPaths) { continue }
+                if (Test-AmIsProtectedCleanupPath -Path $it.FullName -ProtectedPaths $ProtectedPaths) { continue }
                 try { Remove-Item -LiteralPath $it.FullName -Recurse -Force -ErrorAction SilentlyContinue } catch {}
             }
         }
@@ -188,7 +188,7 @@ function Invoke-PreGeneralizeCleanup {
                 $tItems = @(Get-ChildItem -LiteralPath $tempFull -Force -ErrorAction SilentlyContinue)
                 foreach ($ti in $tItems) {
                     if ($ti.Name -match '^tk_(paused|replay)_' -or $ti.Name -ieq 'Windows-AuditSysprep-Logs') { continue }
-                    if (Test-IsProtectedCleanupPath -Path $ti.FullName -ProtectedPaths $ProtectedPaths) { continue }
+                    if (Test-AmIsProtectedCleanupPath -Path $ti.FullName -ProtectedPaths $ProtectedPaths) { continue }
                     try { Remove-Item -LiteralPath $ti.FullName -Recurse -Force -ErrorAction SilentlyContinue } catch {}
                 }
             }

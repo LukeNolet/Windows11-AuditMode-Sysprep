@@ -1,13 +1,13 @@
 # ============================================================================
 # Component : Check-BitLocker
-# Version   : 3.5.0
+# Version   : 3.6.0
 # Requires  : Windows PowerShell 5.1 or PowerShell 7.x, Set-StrictMode 2.0 safe
 # Depends on: components/shared/Toolkit-SafeHelpers.ps1, Toolkit-Log.ps1
 # Purpose   : 3-tier locale-independent fixed-volume BitLocker check (0x80310039)
 # ============================================================================
 Set-StrictMode -Version 2.0
 
-function Get-FixedVolumeBitLockerState {
+function Get-AmFixedVolumeBitLockerState {
     $encryptedVolumes = @()
     $tierUsed         = 'None'
     $allDecrypted     = $false
@@ -97,7 +97,7 @@ function Get-FixedVolumeBitLockerState {
                     if (-not [string]::IsNullOrWhiteSpace($dl)) { $fixedDrives += $dl }
                 }
             } catch {}
-            if ($fixedDrives.Count -eq 0) { $fixedDrives = @(Get-SystemDriveRoot) }
+            if ($fixedDrives.Count -eq 0) { $fixedDrives = @(Get-AmSystemDriveRoot) }
 
             $tierUsed = 'Tier3-manage-bde'
             $cmdFailed = $false
@@ -140,7 +140,7 @@ function Get-FixedVolumeBitLockerState {
     }
 }
 
-function Test-AllFixedVolumesDecrypted {
-    $res = Get-FixedVolumeBitLockerState
+function Test-AmAllFixedVolumesDecrypted {
+    $res = Get-AmFixedVolumeBitLockerState
     return [bool]$res.AllDecrypted
 }
