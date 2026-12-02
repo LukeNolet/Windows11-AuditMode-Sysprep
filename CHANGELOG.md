@@ -7,6 +7,10 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+### Changed
+- Every previously empty `catch` in the tool modules now writes a debug line (function name and error message) to the log in the script folder, so swallowed errors are visible when diagnosing. No change to what the script does or shows.
+
+
 ## [3.7.0] - 2026-12-02
 
 ### Changed

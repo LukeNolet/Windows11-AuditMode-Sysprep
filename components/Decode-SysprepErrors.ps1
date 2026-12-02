@@ -43,7 +43,7 @@ function Test-AmNewSysprepErrorLog {
                 if ($fi.Length -gt 0 -and $fi.LastWriteTime -ge $SinceTime.AddSeconds(-2)) {
                     return $true
                 }
-            } catch {}
+            } catch { Write-ToolkitDebugOnly ('[DEBUG] Test-AmNewSysprepErrorLog: ' + $_.Exception.Message) }
         }
     }
     return $false
@@ -60,7 +60,7 @@ function Get-AmSysprepErrorDiagnosis {
                 if ($fi.Length -gt 0) {
                     $candidates += $fi
                 }
-            } catch {}
+            } catch { Write-ToolkitDebugOnly ('[DEBUG] Get-AmSysprepErrorDiagnosis: ' + $_.Exception.Message) }
         }
     }
 
@@ -69,7 +69,7 @@ function Get-AmSysprepErrorDiagnosis {
         try {
             $foundPath = $newest.FullName
             $lines = @(Get-Content -LiteralPath $newest.FullName -Tail 25 -ErrorAction Stop)
-        } catch {}
+        } catch { Write-ToolkitDebugOnly ('[DEBUG] Get-AmSysprepErrorDiagnosis: ' + $_.Exception.Message) }
     }
 
     if ([string]::IsNullOrWhiteSpace($foundPath) -or $lines.Count -eq 0) {
@@ -153,7 +153,7 @@ function Invoke-AmPreGeneralizeCleanup {
             if ($null -ne $svc -and $svc.Status -eq 'Running') {
                 Stop-Service -Name $svcName -Force -ErrorAction SilentlyContinue
             }
-        } catch {}
+        } catch { Write-ToolkitDebugOnly ('[DEBUG] Invoke-AmPreGeneralizeCleanup: ' + $_.Exception.Message) }
     }
 
     $winDir = $env:SystemRoot
@@ -170,7 +170,7 @@ function Invoke-AmPreGeneralizeCleanup {
             $items = @(Get-ChildItem -LiteralPath $dir -Force -ErrorAction SilentlyContinue)
             foreach ($it in $items) {
                 if (Test-AmIsProtectedCleanupPath -Path $it.FullName -ProtectedPaths $ProtectedPaths) { continue }
-                try { Remove-Item -LiteralPath $it.FullName -Recurse -Force -ErrorAction SilentlyContinue } catch {}
+                try { Remove-Item -LiteralPath $it.FullName -Recurse -Force -ErrorAction SilentlyContinue } catch { Write-ToolkitDebugOnly ('[DEBUG] Invoke-AmPreGeneralizeCleanup: ' + $_.Exception.Message) }
             }
         }
     }
@@ -189,9 +189,9 @@ function Invoke-AmPreGeneralizeCleanup {
                 foreach ($ti in $tItems) {
                     if ($ti.Name -match '^tk_(paused|replay)_' -or $ti.Name -ieq 'Windows-AuditSysprep-Logs') { continue }
                     if (Test-AmIsProtectedCleanupPath -Path $ti.FullName -ProtectedPaths $ProtectedPaths) { continue }
-                    try { Remove-Item -LiteralPath $ti.FullName -Recurse -Force -ErrorAction SilentlyContinue } catch {}
+                    try { Remove-Item -LiteralPath $ti.FullName -Recurse -Force -ErrorAction SilentlyContinue } catch { Write-ToolkitDebugOnly ('[DEBUG] Invoke-AmPreGeneralizeCleanup: ' + $_.Exception.Message) }
                 }
             }
-        } catch {}
+        } catch { Write-ToolkitDebugOnly ('[DEBUG] Invoke-AmPreGeneralizeCleanup: ' + $_.Exception.Message) }
     }
 }

@@ -2575,7 +2575,7 @@ function Test-AmIsLocalSystemContext {
         if ($null -ne $id -and $null -ne $id.User) {
             return ($id.User.Value -eq 'S-1-5-18')
         }
-    } catch {}
+    } catch { Write-ToolkitDebugOnly ('[DEBUG] Test-AmIsLocalSystemContext: ' + $_.Exception.Message) }
     return ($env:USERNAME -eq 'SYSTEM')
 }
 
@@ -2606,15 +2606,15 @@ function Clear-AmPs7AppxProxyTemp {
         if ($sessions.Count -gt 0) {
             $sessions | Remove-PSSession -ErrorAction SilentlyContinue
         }
-    } catch {}
+    } catch { Write-ToolkitDebugOnly ('[DEBUG] Clear-AmPs7AppxProxyTemp: ' + $_.Exception.Message) }
     try {
         if (-not [string]::IsNullOrWhiteSpace($env:TEMP) -and (Test-Path -LiteralPath $env:TEMP)) {
             $proxies = @(Get-ChildItem -LiteralPath $env:TEMP -Filter 'remoteIpMoProxy_*' -ErrorAction SilentlyContinue)
             foreach ($px in $proxies) {
-                try { Remove-Item -LiteralPath $px.FullName -Recurse -Force -ErrorAction SilentlyContinue } catch {}
+                try { Remove-Item -LiteralPath $px.FullName -Recurse -Force -ErrorAction SilentlyContinue } catch { Write-ToolkitDebugOnly ('[DEBUG] Clear-AmPs7AppxProxyTemp: ' + $_.Exception.Message) }
             }
         }
-    } catch {}
+    } catch { Write-ToolkitDebugOnly ('[DEBUG] Clear-AmPs7AppxProxyTemp: ' + $_.Exception.Message) }
 }
 # <<< COMPONENT components/Common-Helpers.ps1
 
@@ -2641,7 +2641,7 @@ function Get-AmOsAndAuditState {
         $buildStr = [string](Get-ToolkitSafeProperty -InputObject $os -PropertyName 'BuildNumber' -DefaultValue '')
         $osArch   = [string](Get-ToolkitSafeProperty -InputObject $os -PropertyName 'OSArchitecture' -DefaultValue '')
         if (-not [string]::IsNullOrWhiteSpace($osArch)) { $arch = $osArch }
-    } catch {}
+    } catch { Write-ToolkitDebugOnly ('[DEBUG] Get-AmOsAndAuditState: ' + $_.Exception.Message) }
 
     if ([string]::IsNullOrWhiteSpace($caption)) {
         $caption = [string](Get-ToolkitRegValue -Path $cvPath -Name 'ProductName' -DefaultValue 'Windows')
@@ -2737,7 +2737,7 @@ function Get-AmEntraAndMdmEnrollmentState {
                 if ($line -match '^\s*DomainJoined\s*:\s*YES\b')    { $domainJoined = $true }
                 if ($line -match '^\s*WorkplaceJoined\s*:\s*YES\b') { $workplaceJoined = $true }
             }
-        } catch {} finally {
+        } catch { Write-ToolkitDebugOnly ('[DEBUG] Get-AmEntraAndMdmEnrollmentState: ' + $_.Exception.Message) } finally {
             $ErrorActionPreference = $oldEap
         }
     } else {
@@ -2767,7 +2767,7 @@ function Get-AmEntraAndMdmEnrollmentState {
                     $label = if (-not [string]::IsNullOrWhiteSpace($prov)) { $prov } elseif (-not [string]::IsNullOrWhiteSpace($upn)) { $upn } else { 'MDM' }
                     if ($mdmProviders -notcontains $label) { $mdmProviders += $label }
                 }
-            } catch {}
+            } catch { Write-ToolkitDebugOnly ('[DEBUG] Get-AmEntraAndMdmEnrollmentState: ' + $_.Exception.Message) }
         }
     }
 
@@ -2804,12 +2804,12 @@ function Get-AmPendingRebootAndServicingState {
         if ($null -ne $freeBytes) {
             $freeGb = [Math]::Round(([double]$freeBytes / 1GB), 2)
         }
-    } catch {}
+    } catch { Write-ToolkitDebugOnly ('[DEBUG] Get-AmPendingRebootAndServicingState: ' + $_.Exception.Message) }
     if ($freeGb -lt 0) {
         try {
             $di = New-Object System.IO.DriveInfo($sysDrive + '\')
             $freeGb = [Math]::Round(([double]$di.AvailableFreeSpace / 1GB), 2)
-        } catch {}
+        } catch { Write-ToolkitDebugOnly ('[DEBUG] Get-AmPendingRebootAndServicingState: ' + $_.Exception.Message) }
     }
 
     return [PSCustomObject]@{
@@ -2870,7 +2870,7 @@ function Get-AmSysprepAnswerFileState {
             if ($text -match '(?is)<(\w+:)?Reseal\b[^>]*>.*?<(\w+:)?Mode>\s*Audit\s*</(\w+:)?Mode>.*?</(\w+:)?Reseal>') {
                 $resealToAudit += $c
             }
-        } catch {}
+        } catch { Write-ToolkitDebugOnly ('[DEBUG] Get-AmSysprepAnswerFileState: ' + $_.Exception.Message) }
     }
     return [PSCustomObject]@{
         Files         = @($found)
@@ -2924,7 +2924,7 @@ function Get-AmAutopilotPreProvisionReadiness {
             $isActivated = [bool](Get-ToolkitSafeProperty -InputObject $tpmCim -PropertyName 'IsActivated_InitialValue' -DefaultValue $false)
             $tpmReady    = ($isEnabled -and $isActivated)
         }
-    } catch {}
+    } catch { Write-ToolkitDebugOnly ('[DEBUG] Get-AmAutopilotPreProvisionReadiness: ' + $_.Exception.Message) }
 
     if (-not $tpmPresent -or -not $tpmReady) {
         if (Get-Command -Name 'Get-Tpm' -ErrorAction SilentlyContinue) {
@@ -2936,7 +2936,7 @@ function Get-AmAutopilotPreProvisionReadiness {
                     if ($pVal) { $tpmPresent = $true }
                     if ($rVal) { $tpmReady = $true }
                 }
-            } catch {}
+            } catch { Write-ToolkitDebugOnly ('[DEBUG] Get-AmAutopilotPreProvisionReadiness: ' + $_.Exception.Message) }
         }
     }
 
@@ -2977,7 +2977,7 @@ function Get-AmAutopilotPreProvisionReadiness {
                         $has2023Cert = $true
                     }
                 }
-            } catch {}
+            } catch { Write-ToolkitDebugOnly ('[DEBUG] Get-AmAutopilotPreProvisionReadiness: ' + $_.Exception.Message) }
         }
         $servStatus = [string](Get-ToolkitRegValue -Path 'HKLM:\SYSTEM\CurrentControlSet\Control\SecureBoot\Servicing' -Name 'UEFICA2023Status' -DefaultValue '')
         if (-not [string]::IsNullOrWhiteSpace($servStatus)) {
@@ -3000,7 +3000,7 @@ function Get-AmAutopilotPreProvisionReadiness {
                     $extraLocalUsers += $n
                 }
             }
-        } catch {}
+        } catch { Write-ToolkitDebugOnly ('[DEBUG] Get-AmAutopilotPreProvisionReadiness: ' + $_.Exception.Message) }
     } else {
         try {
             $wmiUsers = @(Get-CimInstance -ClassName 'Win32_UserAccount' -Filter 'LocalAccount = True' -ErrorAction Stop)
@@ -3012,7 +3012,7 @@ function Get-AmAutopilotPreProvisionReadiness {
                     $extraLocalUsers += $n
                 }
             }
-        } catch {}
+        } catch { Write-ToolkitDebugOnly ('[DEBUG] Get-AmAutopilotPreProvisionReadiness: ' + $_.Exception.Message) }
     }
 
     $sysDrive = Get-AmSystemDriveRoot
@@ -3063,7 +3063,7 @@ function Get-AmAutopilotPreProvisionReadiness {
                     break
                 }
             }
-        } catch {} finally {
+        } catch { Write-ToolkitDebugOnly ('[DEBUG] Get-AmAutopilotPreProvisionReadiness: ' + $_.Exception.Message) } finally {
             $ErrorActionPreference = $oldEap
         }
     }
@@ -3083,7 +3083,7 @@ function Get-AmAutopilotPreProvisionReadiness {
                 if ($thirdPartyAv -notcontains $avName) { $thirdPartyAv += $avName }
             }
         }
-    } catch {}
+    } catch { Write-ToolkitDebugOnly ('[DEBUG] Get-AmAutopilotPreProvisionReadiness: ' + $_.Exception.Message) }
 
     return [PSCustomObject]@{
         EditionSupported  = $editionSupported
@@ -3166,7 +3166,7 @@ function Test-AmOfflineNetworkState {
             $activeAdapters = @($t1Active)
             $routedAdapters = @($t1Routed)
             $tierUsed = 'Tier1-NetAdapter-NetRoute'
-        } catch {}
+        } catch { Write-ToolkitDebugOnly ('[DEBUG] Test-AmOfflineNetworkState: ' + $_.Exception.Message) }
     }
 
     # Tier 2: CIM Win32_NetworkAdapterConfiguration fallback
@@ -3184,7 +3184,7 @@ function Test-AmOfflineNetworkState {
                 }
             }
             $tierUsed = 'Tier2-CIM-NetworkAdapterConfig'
-        } catch {}
+        } catch { Write-ToolkitDebugOnly ('[DEBUG] Test-AmOfflineNetworkState: ' + $_.Exception.Message) }
     }
 
     # Tier 3: .NET NetworkInterface fallback
@@ -3207,7 +3207,7 @@ function Test-AmOfflineNetworkState {
                 }
             }
             $tierUsed = 'Tier3-DotNet-NetworkInterface'
-        } catch {}
+        } catch { Write-ToolkitDebugOnly ('[DEBUG] Test-AmOfflineNetworkState: ' + $_.Exception.Message) }
     }
 
     return [PSCustomObject]@{
@@ -3254,7 +3254,7 @@ function Get-AmFixedVolumeBitLockerState {
                 }
                 $allDecrypted = ($encryptedVolumes.Count -eq 0)
             }
-        } catch {}
+        } catch { Write-ToolkitDebugOnly ('[DEBUG] Get-AmFixedVolumeBitLockerState: ' + $_.Exception.Message) }
     }
 
     # Tier 2: Locale-independent CIM Win32_EncryptableVolume (VolumeType 0=OS, 1=FixedData; empty-array guarded)
@@ -3267,7 +3267,7 @@ function Get-AmFixedVolumeBitLockerState {
                     $dl = [string](Get-ToolkitSafeProperty -InputObject $d -PropertyName 'DeviceID' -DefaultValue '')
                     if (-not [string]::IsNullOrWhiteSpace($dl)) { $fixedLetters += $dl.ToUpperInvariant() }
                 }
-            } catch {}
+            } catch { Write-ToolkitDebugOnly ('[DEBUG] Get-AmFixedVolumeBitLockerState: ' + $_.Exception.Message) }
 
             $encVols = @(Get-CimInstance -Namespace 'root\CIMV2\Security\MicrosoftVolumeEncryption' -ClassName 'Win32_EncryptableVolume' -ErrorAction Stop | Where-Object {
                 $vt = Get-ToolkitSafeProperty -InputObject $_ -PropertyName 'VolumeType' -DefaultValue $null
@@ -3304,7 +3304,7 @@ function Get-AmFixedVolumeBitLockerState {
                 }
                 $allDecrypted = ($encryptedVolumes.Count -eq 0)
             }
-        } catch {}
+        } catch { Write-ToolkitDebugOnly ('[DEBUG] Get-AmFixedVolumeBitLockerState: ' + $_.Exception.Message) }
     }
 
     # Tier 3: manage-bde.exe scoped per fixed disk (DriveType = 3) with exit-code verification
@@ -3318,7 +3318,7 @@ function Get-AmFixedVolumeBitLockerState {
                     $dl = [string](Get-ToolkitSafeProperty -InputObject $d -PropertyName 'DeviceID' -DefaultValue '')
                     if (-not [string]::IsNullOrWhiteSpace($dl)) { $fixedDrives += $dl }
                 }
-            } catch {}
+            } catch { Write-ToolkitDebugOnly ('[DEBUG] Get-AmFixedVolumeBitLockerState: ' + $_.Exception.Message) }
             if ($fixedDrives.Count -eq 0) { $fixedDrives = @(Get-AmSystemDriveRoot) }
 
             $tierUsed = 'Tier3-manage-bde'
@@ -3484,7 +3484,7 @@ function Get-AmAppxProvisioningState {
         } else {
             Import-Module Appx -DisableNameChecking -Verbose:$false -WarningAction SilentlyContinue -ErrorAction SilentlyContinue | Out-Null
         }
-    } catch {}
+    } catch { Write-ToolkitDebugOnly ('[DEBUG] Get-AmAppxProvisioningState: ' + $_.Exception.Message) }
 
     # 1. Read provisioned baseline (retain highest version per DisplayName; LTSC may have 0 packages)
     $provMap = @{}
@@ -3607,7 +3607,7 @@ function Remove-AmStoreLockMarker {
         if (Test-Path -LiteralPath $script:StoreMarkerKey) {
             Remove-Item -LiteralPath $script:StoreMarkerKey -Recurse -Force -ErrorAction Stop
         }
-    } catch {}
+    } catch { Write-ToolkitDebugOnly ('[DEBUG] Remove-AmStoreLockMarker: ' + $_.Exception.Message) }
 }
 
 function Set-AmStoreAutoDownloadLock {
