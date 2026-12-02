@@ -20,7 +20,7 @@ function Get-AmOsAndAuditState {
         $buildStr = [string](Get-ToolkitSafeProperty -InputObject $os -PropertyName 'BuildNumber' -DefaultValue '')
         $osArch   = [string](Get-ToolkitSafeProperty -InputObject $os -PropertyName 'OSArchitecture' -DefaultValue '')
         if (-not [string]::IsNullOrWhiteSpace($osArch)) { $arch = $osArch }
-    } catch { Write-ToolkitDebugOnly ('[DEBUG] Get-AmOsAndAuditState: ' + $_.Exception.Message) }
+    } catch { if (Get-Command Write-ToolkitDebugOnly -ErrorAction Ignore) { Write-ToolkitDebugOnly ('[DEBUG] Get-AmOsAndAuditState: ' + $_.Exception.Message) } }
 
     if ([string]::IsNullOrWhiteSpace($caption)) {
         $caption = [string](Get-ToolkitRegValue -Path $cvPath -Name 'ProductName' -DefaultValue 'Windows')
@@ -116,7 +116,7 @@ function Get-AmEntraAndMdmEnrollmentState {
                 if ($line -match '^\s*DomainJoined\s*:\s*YES\b')    { $domainJoined = $true }
                 if ($line -match '^\s*WorkplaceJoined\s*:\s*YES\b') { $workplaceJoined = $true }
             }
-        } catch { Write-ToolkitDebugOnly ('[DEBUG] Get-AmEntraAndMdmEnrollmentState: ' + $_.Exception.Message) } finally {
+        } catch { if (Get-Command Write-ToolkitDebugOnly -ErrorAction Ignore) { Write-ToolkitDebugOnly ('[DEBUG] Get-AmEntraAndMdmEnrollmentState: ' + $_.Exception.Message) } } finally {
             $ErrorActionPreference = $oldEap
         }
     } else {
@@ -146,7 +146,7 @@ function Get-AmEntraAndMdmEnrollmentState {
                     $label = if (-not [string]::IsNullOrWhiteSpace($prov)) { $prov } elseif (-not [string]::IsNullOrWhiteSpace($upn)) { $upn } else { 'MDM' }
                     if ($mdmProviders -notcontains $label) { $mdmProviders += $label }
                 }
-            } catch { Write-ToolkitDebugOnly ('[DEBUG] Get-AmEntraAndMdmEnrollmentState: ' + $_.Exception.Message) }
+            } catch { if (Get-Command Write-ToolkitDebugOnly -ErrorAction Ignore) { Write-ToolkitDebugOnly ('[DEBUG] Get-AmEntraAndMdmEnrollmentState: ' + $_.Exception.Message) } }
         }
     }
 
@@ -183,12 +183,12 @@ function Get-AmPendingRebootAndServicingState {
         if ($null -ne $freeBytes) {
             $freeGb = [Math]::Round(([double]$freeBytes / 1GB), 2)
         }
-    } catch { Write-ToolkitDebugOnly ('[DEBUG] Get-AmPendingRebootAndServicingState: ' + $_.Exception.Message) }
+    } catch { if (Get-Command Write-ToolkitDebugOnly -ErrorAction Ignore) { Write-ToolkitDebugOnly ('[DEBUG] Get-AmPendingRebootAndServicingState: ' + $_.Exception.Message) } }
     if ($freeGb -lt 0) {
         try {
             $di = New-Object System.IO.DriveInfo($sysDrive + '\')
             $freeGb = [Math]::Round(([double]$di.AvailableFreeSpace / 1GB), 2)
-        } catch { Write-ToolkitDebugOnly ('[DEBUG] Get-AmPendingRebootAndServicingState: ' + $_.Exception.Message) }
+        } catch { if (Get-Command Write-ToolkitDebugOnly -ErrorAction Ignore) { Write-ToolkitDebugOnly ('[DEBUG] Get-AmPendingRebootAndServicingState: ' + $_.Exception.Message) } }
     }
 
     return [PSCustomObject]@{
@@ -249,7 +249,7 @@ function Get-AmSysprepAnswerFileState {
             if ($text -match '(?is)<(\w+:)?Reseal\b[^>]*>.*?<(\w+:)?Mode>\s*Audit\s*</(\w+:)?Mode>.*?</(\w+:)?Reseal>') {
                 $resealToAudit += $c
             }
-        } catch { Write-ToolkitDebugOnly ('[DEBUG] Get-AmSysprepAnswerFileState: ' + $_.Exception.Message) }
+        } catch { if (Get-Command Write-ToolkitDebugOnly -ErrorAction Ignore) { Write-ToolkitDebugOnly ('[DEBUG] Get-AmSysprepAnswerFileState: ' + $_.Exception.Message) } }
     }
     return [PSCustomObject]@{
         Files         = @($found)

@@ -329,7 +329,7 @@ function Invoke-AmSysprepReseal {
                 if ($guiProcs.Count -gt 0) {
                     Write-ToolkitLog '[INFO] Closing open Sysprep GUI window before invoking CLI sysprep.exe...' 'Cyan'
                     foreach ($gp in $guiProcs) {
-                        try { $gp.CloseMainWindow() | Out-Null } catch { Write-ToolkitDebugOnly ('[DEBUG] Invoke-AmSysprepReseal: ' + $_.Exception.Message) }
+                        try { $gp.CloseMainWindow() | Out-Null } catch { if (Get-Command Write-ToolkitDebugOnly -ErrorAction Ignore) { Write-ToolkitDebugOnly ('[DEBUG] Invoke-AmSysprepReseal: ' + $_.Exception.Message) } }
                     }
                     Start-Sleep -Seconds 2
                     $guiProcs2 = @(Get-Process -Name 'sysprep' -ErrorAction SilentlyContinue)
@@ -414,7 +414,7 @@ function Invoke-AmSysprepReseal {
                 } else {
                     Write-ToolkitLog '[WARN] Sysprep did not seal this PC and the Store AutoDownload=2 lock could not be put back. Run the Start script again.' 'Yellow'
                 }
-            } catch { Write-ToolkitDebugOnly ('[DEBUG] Invoke-AmSysprepReseal: ' + $_.Exception.Message) }
+            } catch { if (Get-Command Write-ToolkitDebugOnly -ErrorAction Ignore) { Write-ToolkitDebugOnly ('[DEBUG] Invoke-AmSysprepReseal: ' + $_.Exception.Message) } }
         }
         $global:TOOLKIT_EXIT_CODE = $exitCode
         $activityResult = if ($exitCode -eq 0) { 'Completed' } else { 'Failed' }
@@ -425,7 +425,7 @@ function Invoke-AmSysprepReseal {
             # immediately so Windows shuts down cleanly without "This app is preventing shutdown".
             Stop-ToolkitActivity -Result Silent
             Exit-ToolkitSessionGuards -NoReplay
-            if (-not [string]::IsNullOrEmpty($env:TOOLKIT_PAUSED_FLAG)) { try { [System.IO.File]::WriteAllText($env:TOOLKIT_PAUSED_FLAG, '1') } catch { Write-ToolkitDebugOnly ('[DEBUG] Invoke-AmSysprepReseal: ' + $_.Exception.Message) } }
+            if (-not [string]::IsNullOrEmpty($env:TOOLKIT_PAUSED_FLAG)) { try { [System.IO.File]::WriteAllText($env:TOOLKIT_PAUSED_FLAG, '1') } catch { if (Get-Command Write-ToolkitDebugOnly -ErrorAction Ignore) { Write-ToolkitDebugOnly ('[DEBUG] Invoke-AmSysprepReseal: ' + $_.Exception.Message) } } }
         } else {
             # Leave the No-Scroll buffer and replay the session output BEFORE the close prompt,
             # so the operator can scroll back and copy text while the window waits.

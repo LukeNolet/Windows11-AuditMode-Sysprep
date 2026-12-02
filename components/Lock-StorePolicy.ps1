@@ -31,7 +31,7 @@ function Remove-AmStoreLockMarker {
         if (Test-Path -LiteralPath $script:StoreMarkerKey) {
             Remove-Item -LiteralPath $script:StoreMarkerKey -Recurse -Force -ErrorAction Stop
         }
-    } catch { Write-ToolkitDebugOnly ('[DEBUG] Remove-AmStoreLockMarker: ' + $_.Exception.Message) }
+    } catch { if (Get-Command Write-ToolkitDebugOnly -ErrorAction Ignore) { Write-ToolkitDebugOnly ('[DEBUG] Remove-AmStoreLockMarker: ' + $_.Exception.Message) } }
 }
 
 function Set-AmStoreAutoDownloadLock {

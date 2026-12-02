@@ -42,7 +42,7 @@ function Get-AmAutopilotPreProvisionReadiness {
             $isActivated = [bool](Get-ToolkitSafeProperty -InputObject $tpmCim -PropertyName 'IsActivated_InitialValue' -DefaultValue $false)
             $tpmReady    = ($isEnabled -and $isActivated)
         }
-    } catch { Write-ToolkitDebugOnly ('[DEBUG] Get-AmAutopilotPreProvisionReadiness: ' + $_.Exception.Message) }
+    } catch { if (Get-Command Write-ToolkitDebugOnly -ErrorAction Ignore) { Write-ToolkitDebugOnly ('[DEBUG] Get-AmAutopilotPreProvisionReadiness: ' + $_.Exception.Message) } }
 
     if (-not $tpmPresent -or -not $tpmReady) {
         if (Get-Command -Name 'Get-Tpm' -ErrorAction SilentlyContinue) {
@@ -54,7 +54,7 @@ function Get-AmAutopilotPreProvisionReadiness {
                     if ($pVal) { $tpmPresent = $true }
                     if ($rVal) { $tpmReady = $true }
                 }
-            } catch { Write-ToolkitDebugOnly ('[DEBUG] Get-AmAutopilotPreProvisionReadiness: ' + $_.Exception.Message) }
+            } catch { if (Get-Command Write-ToolkitDebugOnly -ErrorAction Ignore) { Write-ToolkitDebugOnly ('[DEBUG] Get-AmAutopilotPreProvisionReadiness: ' + $_.Exception.Message) } }
         }
     }
 
@@ -95,7 +95,7 @@ function Get-AmAutopilotPreProvisionReadiness {
                         $has2023Cert = $true
                     }
                 }
-            } catch { Write-ToolkitDebugOnly ('[DEBUG] Get-AmAutopilotPreProvisionReadiness: ' + $_.Exception.Message) }
+            } catch { if (Get-Command Write-ToolkitDebugOnly -ErrorAction Ignore) { Write-ToolkitDebugOnly ('[DEBUG] Get-AmAutopilotPreProvisionReadiness: ' + $_.Exception.Message) } }
         }
         $servStatus = [string](Get-ToolkitRegValue -Path 'HKLM:\SYSTEM\CurrentControlSet\Control\SecureBoot\Servicing' -Name 'UEFICA2023Status' -DefaultValue '')
         if (-not [string]::IsNullOrWhiteSpace($servStatus)) {
@@ -118,7 +118,7 @@ function Get-AmAutopilotPreProvisionReadiness {
                     $extraLocalUsers += $n
                 }
             }
-        } catch { Write-ToolkitDebugOnly ('[DEBUG] Get-AmAutopilotPreProvisionReadiness: ' + $_.Exception.Message) }
+        } catch { if (Get-Command Write-ToolkitDebugOnly -ErrorAction Ignore) { Write-ToolkitDebugOnly ('[DEBUG] Get-AmAutopilotPreProvisionReadiness: ' + $_.Exception.Message) } }
     } else {
         try {
             $wmiUsers = @(Get-CimInstance -ClassName 'Win32_UserAccount' -Filter 'LocalAccount = True' -ErrorAction Stop)
@@ -130,7 +130,7 @@ function Get-AmAutopilotPreProvisionReadiness {
                     $extraLocalUsers += $n
                 }
             }
-        } catch { Write-ToolkitDebugOnly ('[DEBUG] Get-AmAutopilotPreProvisionReadiness: ' + $_.Exception.Message) }
+        } catch { if (Get-Command Write-ToolkitDebugOnly -ErrorAction Ignore) { Write-ToolkitDebugOnly ('[DEBUG] Get-AmAutopilotPreProvisionReadiness: ' + $_.Exception.Message) } }
     }
 
     $sysDrive = Get-AmSystemDriveRoot
@@ -181,7 +181,7 @@ function Get-AmAutopilotPreProvisionReadiness {
                     break
                 }
             }
-        } catch { Write-ToolkitDebugOnly ('[DEBUG] Get-AmAutopilotPreProvisionReadiness: ' + $_.Exception.Message) } finally {
+        } catch { if (Get-Command Write-ToolkitDebugOnly -ErrorAction Ignore) { Write-ToolkitDebugOnly ('[DEBUG] Get-AmAutopilotPreProvisionReadiness: ' + $_.Exception.Message) } } finally {
             $ErrorActionPreference = $oldEap
         }
     }
@@ -201,7 +201,7 @@ function Get-AmAutopilotPreProvisionReadiness {
                 if ($thirdPartyAv -notcontains $avName) { $thirdPartyAv += $avName }
             }
         }
-    } catch { Write-ToolkitDebugOnly ('[DEBUG] Get-AmAutopilotPreProvisionReadiness: ' + $_.Exception.Message) }
+    } catch { if (Get-Command Write-ToolkitDebugOnly -ErrorAction Ignore) { Write-ToolkitDebugOnly ('[DEBUG] Get-AmAutopilotPreProvisionReadiness: ' + $_.Exception.Message) } }
 
     return [PSCustomObject]@{
         EditionSupported  = $editionSupported

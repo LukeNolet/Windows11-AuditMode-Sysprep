@@ -113,7 +113,7 @@ function Get-AmAppxProvisioningState {
         } else {
             Import-Module Appx -DisableNameChecking -Verbose:$false -WarningAction SilentlyContinue -ErrorAction SilentlyContinue | Out-Null
         }
-    } catch { Write-ToolkitDebugOnly ('[DEBUG] Get-AmAppxProvisioningState: ' + $_.Exception.Message) }
+    } catch { if (Get-Command Write-ToolkitDebugOnly -ErrorAction Ignore) { Write-ToolkitDebugOnly ('[DEBUG] Get-AmAppxProvisioningState: ' + $_.Exception.Message) } }
 
     # 1. Read provisioned baseline (retain highest version per DisplayName; LTSC may have 0 packages)
     $provMap = @{}
