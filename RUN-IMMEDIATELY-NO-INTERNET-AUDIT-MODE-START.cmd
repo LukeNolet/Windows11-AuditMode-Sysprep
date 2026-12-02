@@ -11,7 +11,7 @@ setlocal EnableExtensions DisableDelayedExpansion
 :: ============================================================================
 :: ---- TOOL CONFIG (read by the shared launcher block below) ---------------
 set "TOOL_NAME=Windows 10/11 Audit Mode Start Check"
-set "TOOL_VERSION=3.6.0"
+set "TOOL_VERSION=3.7.0"
 set "TOOL_TITLE=Windows 10/11 Audit Mode Start Check v3.6.0"
 set "TOOL_ADMIN_REASON=Administrator rights are needed to read the Audit Mode state, check BitLocker"
 set "TOOL_ADMIN_REASON2=and Store app parity, and set the temporary Store AutoDownload policy."
