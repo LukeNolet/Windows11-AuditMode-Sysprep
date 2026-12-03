@@ -20,11 +20,36 @@ Desktop.ini
 logs/
 /output/
 /dist/
+/.vite/
 node_modules/
+*.tsbuildinfo
 
-# Local AI instructions, handover notes, and workspace attachments (never sync to GitHub)
+# Local dev server (Vite / React web console) — never sync to GitHub
+# Note: package.json is intentionally kept tracked because toolkit.json checks its version in CI
+/src/
+/public/
+/index.html
+/vite.config.ts
+/vite.config.js
+/tsconfig.json
+/bun.lock
+/bun.lockb
+/package-lock.json
+/server.ts
+/server.js
+.dev.pid
+.env
+.env.*
+!.env.example
+
+# Gemini, AI Studio, local AI instructions, handover notes, and workspace attachments
 /.aistudio/
+/.gemini/
+/.idx/
+/metadata.json
+/GEMINI.md
 /public/assets/aistudio/
+*aistudio*
 *handover*
 *HANDOVER*
 *ai-instructions*
