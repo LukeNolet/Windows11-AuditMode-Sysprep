@@ -68,3 +68,4 @@ gemini-code-*.txt
 *.bmp
 *.webm
 *.mp4
+.serena/
